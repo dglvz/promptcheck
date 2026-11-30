@@ -62,7 +62,7 @@ export async function initCommand(dir: string | undefined, deps: Deps): Promise<
   }
 
   const steps = [
-    "Exporta tu API key: ANTHROPIC_API_KEY=... (solo se lee del entorno)",
+    "Define la variable de entorno ANTHROPIC_API_KEY con tu API key (promptcheck solo la lee de ahí)",
     "npx promptcheck run --dry-run    # estima el costo sin generar respuestas",
     "npx promptcheck run              # corre las suites de evals/",
     "npx promptcheck baseline save    # referencia contra la que compara el CI",

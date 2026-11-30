@@ -3,15 +3,18 @@
  * sueltos) para que viajen dentro del bundle de tsup sin pasos de copia.
  */
 
-/** Suite de ejemplo: barata (Haiku 5.5, 2 trials, respuestas cortas) y sin juez LLM. */
+/** Suite de ejemplo: barata (Haiku 5.5 con `effort: low`, 2 trials) y sin juez LLM. */
 export const EXAMPLE_SUITE = `# Suite de ejemplo de promptcheck. Córrela con: npx promptcheck run
 # Formato completo: https://github.com/dglvz/promptcheck#uso
 name: Clasificación de tickets de soporte
 models:
-  - claude-haiku-5-5
+  # effort fija cuánto razona el modelo; low alcanza para clasificar y es lo más barato.
+  - { id: claude-haiku-5-5, effort: low }
 defaults:
   trials: 2 # repeticiones por caso y modelo: un prompt ambiguo falla en algunas
-  max_tokens: 200
+  # Los modelos 5.5 siempre razonan antes de responder, y ese razonamiento cuenta para
+  # max_tokens: un tope muy bajo corta la respuesta.
+  max_tokens: 1024
 prompt:
   system: |
     Clasificas tickets de soporte de una app de pagos.

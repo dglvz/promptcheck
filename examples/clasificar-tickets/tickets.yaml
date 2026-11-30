@@ -1,0 +1,107 @@
+# Clasificación de tickets de soporte en JSON.
+# Compara tres modelos con el mismo prompt y mide el ahorro del prompt caching: el system prompt
+# (prompts/clasificador.md) pasa del mínimo cacheable y se reutiliza en todos los trials.
+name: Clasificación de tickets
+description: Categoría, urgencia y resumen de tickets de una app de pagos.
+models:
+  - { id: claude-haiku-5-5, effort: low }
+  - { id: claude-sonnet-5-5, effort: low }
+  - { id: claude-opus-5-5, effort: low }
+defaults:
+  trials: 3
+  # Los modelos 5.5 razonan siempre y ese razonamiento cuenta para max_tokens.
+  max_tokens: 1024
+  cache_system: true
+prompt:
+  system: file://prompts/clasificador.md
+  user: "Ticket:\n{{texto}}"
+cases:
+  - id: codigo-verificacion
+    vars: { texto: "No me llega el código por SMS para entrar y no puedo usar la app." }
+    expect:
+      - type: json_schema
+        schema: file://schemas/ticket.json
+      - type: json_path_equals
+        path: categoria
+        value: cuenta
+      - type: json_path_equals
+        path: urgente
+        value: true
+  - id: cambio-correo
+    vars: { texto: "Quiero cambiar el correo asociado a mi cuenta, ¿cómo hago?" }
+    expect:
+      - type: json_schema
+        schema: file://schemas/ticket.json
+      - type: json_path_equals
+        path: categoria
+        value: cuenta
+      - type: json_path_equals
+        path: urgente
+        value: false
+  - id: cobro-duplicado
+    vars: { texto: "Pagué el supermercado y me descontaron dos veces el mismo monto." }
+    expect:
+      - type: json_schema
+        schema: file://schemas/ticket.json
+      - type: json_path_equals
+        path: categoria
+        value: pagos
+      - type: json_path_equals
+        path: urgente
+        value: true
+  - id: pago-no-reconocido
+    description: Un pago que el cliente no reconoce es fraude, no pagos.
+    vars: { texto: "Me aparece un pago de 80.000 a una tienda que nunca usé." }
+    expect:
+      - type: json_schema
+        schema: file://schemas/ticket.json
+      - type: json_path_equals
+        path: categoria
+        value: fraude
+      - type: json_path_equals
+        path: urgente
+        value: true
+  - id: mensaje-falso
+    vars:
+      texto: "Me escribieron por WhatsApp diciendo que son de Billetera y me pidieron la clave. No se la di."
+    expect:
+      - type: json_path_equals
+        path: categoria
+        value: fraude
+      - type: json_path_equals
+        path: urgente
+        value: true
+  - id: app-se-cierra
+    vars: { texto: "LA APP SE CIERRA CADA VEZ QUE ABRO EL HISTORIAL!!! ARRÉGLENLO YA" }
+    expect:
+      - type: json_path_equals
+        path: categoria
+        value: bug
+      - type: json_path_equals
+        path: urgente
+        value: false
+  - id: varios-problemas
+    description: Con varios problemas, gana el más grave (pagos antes que bug).
+    vars:
+      texto: "El botón de compartir comprobante no hace nada y además la transferencia de ayer quedó retenida."
+    expect:
+      - type: json_path_equals
+        path: categoria
+        value: pagos
+      - type: json_path_equals
+        path: urgente
+        value: true
+  - id: felicitacion
+    vars: { texto: "Solo quería decirles que la app me encanta, muy fácil de usar." }
+    expect:
+      - type: json_path_equals
+        path: categoria
+        value: otro
+      - type: json_path_equals
+        path: urgente
+        value: false
+      - type: max_length
+        chars: 300
+thresholds:
+  pass_rate: 0.9
+  max_regression: 0.05

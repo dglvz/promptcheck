@@ -1,0 +1,106 @@
+# Extracción de datos de facturas en texto libre a un JSON con esquema fijo.
+# Prueba fechas en otros formatos, montos con separadores locales y datos que faltan.
+name: Extracción de facturas
+description: Proveedor, fecha, moneda, total e ítems de facturas escritas a mano o pegadas de un correo.
+models:
+  - { id: claude-haiku-5-5, effort: low }
+  - { id: claude-sonnet-5-5, effort: low }
+defaults:
+  trials: 3
+  max_tokens: 2048
+prompt:
+  system: |
+    Extraes los datos de una factura y respondes solo con un objeto JSON, sin texto alrededor y
+    sin bloque de código, con estos campos:
+    - proveedor: nombre de quien emite la factura.
+    - fecha: fecha de emisión en formato AAAA-MM-DD.
+    - moneda: código ISO 4217 (ARS, CLP, EUR, MXN o USD).
+    - total: número, sin separadores de miles y con punto decimal.
+    - items: lista de {descripcion, cantidad, precio_unitario}; vacía si la factura no detalla ítems.
+    Usa solo lo que dice la factura. Los números van como números, no como texto.
+  user: "Factura:\n{{factura}}"
+cases:
+  - id: formato-simple
+    vars:
+      factura: |
+        Proveedor: Ferretería El Tornillo
+        Fecha: 2026-03-14
+        2 x Martillo a USD 12.50
+        1 x Caja de clavos a USD 4.00
+        Total: USD 29.00
+    expect:
+      - type: json_schema
+        schema: file://schemas/factura.json
+      - type: json_path_equals
+        path: proveedor
+        value: Ferretería El Tornillo
+      - type: json_path_equals
+        path: total
+        value: 29
+      - type: json_path_equals
+        path: items.0.cantidad
+        value: 2
+  - id: fecha-en-palabras
+    description: La fecha viene en palabras y hay que normalizarla.
+    vars:
+      factura: |
+        Librería Cervantes — Factura B 0001-00004521
+        Buenos Aires, 5 de noviembre de 2026
+        Cliente: Laura Gómez
+        1 Diccionario español-inglés ...... $ 18.500,00
+        Total a pagar: $ 18.500,00 (pesos argentinos)
+    expect:
+      - type: json_schema
+        schema: file://schemas/factura.json
+      - type: json_path_equals
+        path: fecha
+        value: "2026-11-05"
+      - type: json_path_equals
+        path: moneda
+        value: ARS
+      - type: json_path_equals
+        path: total
+        value: 18500
+  - id: separadores-europeos
+    description: Punto de miles y coma decimal.
+    vars:
+      factura: |
+        INVOICE / FACTURA Nº 2026-118
+        Emisor: Estudio Norte S.L. (Madrid)
+        Fecha de emisión: 02/12/2026
+        Consultoría de diseño, 10 horas a 95,00 €/h
+        Base imponible: 950,00 €  IVA 21 %: 199,50 €
+        TOTAL: 1.149,50 €
+    expect:
+      - type: json_schema
+        schema: file://schemas/factura.json
+      - type: json_path_equals
+        path: moneda
+        value: EUR
+      - type: json_path_equals
+        path: total
+        value: 1149.5
+      - type: json_path_equals
+        path: fecha
+        value: "2026-12-02"
+  - id: sin-detalle
+    description: Sin ítems detallados, la lista va vacía (no se inventan).
+    vars:
+      factura: |
+        Recibo de Taxis Rápidos SpA
+        Fecha 20-10-2026
+        Monto total: CLP 32.000
+    expect:
+      - type: json_schema
+        schema: file://schemas/factura.json
+      - type: json_path_equals
+        path: items
+        value: []
+      - type: json_path_equals
+        path: total
+        value: 32000
+      - type: json_path_equals
+        path: moneda
+        value: CLP
+thresholds:
+  pass_rate: 0.9

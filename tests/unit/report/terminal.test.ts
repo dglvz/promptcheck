@@ -33,6 +33,8 @@ function t(
     model,
     trial,
     status: "completed",
+    input: { user: "u" },
+    assertions: [],
     completion: completion(500 + trial * 100),
     grades: pass ? [{ pass: true, score: 1, reason: "ok" }] : [],
     pass,

@@ -1,6 +1,6 @@
 import pLimit from "p-limit";
 import type { ResponseCache } from "../cache/store.js";
-import type { Suite, Thresholds } from "../config/schema.js";
+import type { Assertion, Suite, Thresholds } from "../config/schema.js";
 import { gradeTrial } from "../graders/index.js";
 import type { GradeResult, JudgeContext } from "../graders/index.js";
 import { planSuite } from "../planner/plan.js";
@@ -25,6 +25,10 @@ export interface TrialResult {
   model: string;
   trial: number;
   status: TrialRun["status"];
+  /** Lo que se envió al modelo, con las variables ya interpoladas. */
+  input: { system?: string; user: string };
+  /** Aserciones del caso: `grades[i]` es la calificación de `assertions[i]` si hubo respuesta. */
+  assertions: Assertion[];
   completion: CompletionResult | null;
   error?: TrialError;
   /** Solo si `status === "skipped"`: por qué no se ejecutó. */
@@ -100,6 +104,11 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
     model: run.trial.modelLabel,
     trial: run.trial.trial,
     status: run.status,
+    input: {
+      user: run.trial.request.user,
+      ...(run.trial.request.system === undefined ? {} : { system: run.trial.request.system }),
+    },
+    assertions: [...run.trial.assertions],
   };
   if (run.status !== "completed") {
     return {

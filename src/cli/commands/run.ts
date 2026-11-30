@@ -1,4 +1,4 @@
-import { relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { ResponseCache } from "../../cache/store.js";
 import { ConfigError, formatIssue } from "../../config/errors.js";
 import { loadSuite } from "../../config/load.js";
@@ -9,7 +9,13 @@ import { priceFor } from "../../pricing/cost.js";
 import { ProviderError } from "../../providers/provider.js";
 import type { Provider } from "../../providers/provider.js";
 import { formatRange, renderEstimateReport } from "../../report/estimate.js";
+import { renderHtmlReport } from "../../report/html.js";
+import { RUN_FORMAT_VERSION, serializeRunReport } from "../../report/json.js";
+import type { RunReport } from "../../report/json.js";
 import { formatUsd, renderTerminalReport } from "../../report/terminal.js";
+import { PRICES_UPDATED } from "../../pricing/prices.js";
+import type { SuiteResult } from "../../runner/evaluate.js";
+import { VERSION } from "../../version.js";
 import { Budget } from "../../runner/budget.js";
 import { countTrialTokens } from "../../runner/estimate.js";
 import { evaluateSuite } from "../../runner/evaluate.js";
@@ -29,6 +35,8 @@ export interface RunFlags {
   maxCost?: number;
   /** Solo estima el costo con `countTokens`; no genera respuestas (`--dry-run`). */
   dryRun?: boolean;
+  /** Carpeta de los reportes (`--out`); por defecto, `DEFAULT_OUT_DIR`. */
+  out?: string;
   /** `false` con `--no-cache`: ni lee ni escribe la caché de respuestas. */
   cache?: boolean;
 }
@@ -44,6 +52,12 @@ export interface RunDeps {
   color: boolean;
   /** Progreso en vivo (por ejemplo, una línea que se reescribe en una TTY). */
   progress?: (done: number, total: number) => void;
+  /** Escribe un archivo, creando las carpetas que falten (los reportes). */
+  writeFile: (path: string, content: string) => Promise<void>;
+  /** Lee un archivo de texto (`promptcheck report`). */
+  readFile: (path: string) => Promise<string>;
+  /** Reloj para las fechas del reporte. */
+  now: () => Date;
 }
 
 interface LoadedSuite {
@@ -129,7 +143,10 @@ export async function runCommand(
   const cache = flags.cache === false ? undefined : deps.createCache();
   if (flags.dryRun === true) return dryRun(loaded, flags, deps, provider, cache);
 
+  const startedAt = deps.now();
   const budget = flags.maxCost === undefined ? undefined : new Budget(flags.maxCost);
+  const results: SuiteResult[] = [];
+  let exitCode: ExitCode | undefined;
   let passedSuites = 0;
   for (const [i, { file, display, suite }] of loaded.entries()) {
     if (i > 0) deps.stdout("");
@@ -141,24 +158,67 @@ export async function runCommand(
       ...(flags.concurrency === undefined ? {} : { concurrency: flags.concurrency }),
       ...(deps.progress === undefined ? {} : { onTrialDone: deps.progress }),
     });
+    const shown = { ...result, file: display };
+    results.push(shown);
     const stats = aggregate(result);
-    deps.stdout(renderTerminalReport({ ...result, file: display }, stats, { color: deps.color }));
+    deps.stdout(renderTerminalReport(shown, stats, { color: deps.color }));
 
-    if (result.aborted) {
+    if (result.aborted || result.budgetStopped) {
       const left = loaded.length - i - 1;
       if (left > 0) deps.stderr(`No se corrieron ${left} suite(s) restante(s).`);
-      return EXIT.API;
-    }
-    if (result.budgetStopped) {
-      const left = loaded.length - i - 1;
-      if (left > 0) deps.stderr(`No se corrieron ${left} suite(s) restante(s).`);
-      return EXIT.BUDGET;
+      exitCode = result.aborted ? EXIT.API : EXIT.BUDGET;
+      break;
     }
     if (stats.pass) passedSuites++;
   }
 
-  if (loaded.length > 1) deps.stdout(`\n${passedSuites}/${loaded.length} suites aprobadas.`);
-  return passedSuites === loaded.length ? EXIT.OK : EXIT.FAILED;
+  if (exitCode === undefined) {
+    if (loaded.length > 1) deps.stdout(`\n${passedSuites}/${loaded.length} suites aprobadas.`);
+    exitCode = passedSuites === loaded.length ? EXIT.OK : EXIT.FAILED;
+  }
+
+  const report: RunReport = {
+    formatVersion: RUN_FORMAT_VERSION,
+    tool: { name: "promptcheck", version: VERSION },
+    startedAt: startedAt.toISOString(),
+    finishedAt: deps.now().toISOString(),
+    pricesUpdated: PRICES_UPDATED,
+    options: {
+      ...(flags.model === undefined ? {} : { models: flags.model }),
+      ...(flags.case === undefined ? {} : { cases: flags.case }),
+      ...(flags.trials === undefined ? {} : { trials: flags.trials }),
+      ...(flags.maxCost === undefined ? {} : { maxCost: flags.maxCost }),
+      cache: flags.cache !== false,
+    },
+    exitCode,
+    suites: results,
+  };
+  await writeReports(report, resolve(deps.cwd, flags.out ?? DEFAULT_OUT_DIR), deps);
+  return exitCode;
+}
+
+/** Dónde se escriben `run.json` y `report.html` si no se pasa `--out` (ignorado en git). */
+export const DEFAULT_OUT_DIR = ".promptcheck/last-run";
+
+/**
+ * Escribe el JSON y el HTML de la corrida. Un fallo al escribir se avisa pero no cambia el
+ * código de salida: la corrida ya terminó y su resultado se vio en la terminal.
+ */
+async function writeReports(report: RunReport, dir: string, deps: RunDeps): Promise<void> {
+  const json = join(dir, "run.json");
+  const html = join(dir, "report.html");
+  try {
+    await deps.writeFile(json, serializeRunReport(report));
+    await deps.writeFile(html, renderHtmlReport(report));
+  } catch (err) {
+    deps.stderr(
+      `No se pudo escribir el reporte en ${dir}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return;
+  }
+  deps.stdout(
+    `\nReporte: ${relative(deps.cwd, html) || html}  (datos en ${relative(deps.cwd, json) || json})`,
+  );
 }
 
 const addCost = (a: number | null, b: number | null): number | null =>

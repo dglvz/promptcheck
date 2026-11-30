@@ -65,20 +65,22 @@ export interface Provider {
  * Clasificación de fallos del proveedor. El runner decide con esto si el trial cuenta como
  * error recuperable (se reporta y se sigue) o si hay que abortar (código de salida 4).
  */
-export type ProviderErrorKind =
-  | "rate_limit"
-  | "overloaded"
-  | "server"
-  | "timeout"
-  | "connection"
-  | "authentication"
-  | "permission"
-  | "billing"
-  | "bad_request"
-  | "not_found"
+export const PROVIDER_ERROR_KINDS = [
+  "rate_limit",
+  "overloaded",
+  "server",
+  "timeout",
+  "connection",
+  "authentication",
+  "permission",
+  "billing",
+  "bad_request",
+  "not_found",
   /** No es un fallo de la API: promptcheck no hizo la llamada porque se alcanzó `--max-cost`. */
-  | "budget"
-  | "unknown";
+  "budget",
+  "unknown",
+] as const;
+export type ProviderErrorKind = (typeof PROVIDER_ERROR_KINDS)[number];
 
 /** Fallos que no se arreglan reintentando ni corriendo otro trial: hay que corregir algo. */
 const FATAL_KINDS: ReadonlySet<ProviderErrorKind> = new Set([

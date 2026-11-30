@@ -159,6 +159,21 @@ export function renderTerminalReport(
         `juez ${formatUsd(stats.judge.costUsd)})`;
   lines.push(c.dim(`Costo: ${total} · precios al ${PRICES_UPDATED}`));
 
+  const cached = stats.models.reduce((s, m) => s + m.cachedTrials, 0);
+  if (cached > 0) {
+    lines.push(
+      c.dim(
+        `${cached} trial(s) con respuesta de la caché de respuestas: no cuentan en tokens ni ` +
+          `costo de esta corrida (--no-cache para pedirlas de nuevo).`,
+      ),
+    );
+  }
+  if (result.cacheWriteError !== undefined) {
+    lines.push(
+      c.yellow(`⚠ No se pudo guardar en la caché de respuestas: ${result.cacheWriteError}`),
+    );
+  }
+
   const unpriced = [
     ...stats.models.filter((m) => m.costUsd === null).map((m) => m.model),
     ...(stats.judge?.costUsd === null ? stats.judge.models.map((m) => `${m} (juez)`) : []),
@@ -242,7 +257,8 @@ export function renderTerminalReport(
         (t) => t.caseId === cs.caseId && t.model === cs.model && t.status !== "skipped" && !t.pass,
       );
       for (const t of trials.slice(0, maxTrials)) {
-        lines.push(`      trial ${t.trial}: ${trialFailureReason(t)}`);
+        const from = t.cached ? c.dim(" (caché)") : "";
+        lines.push(`      trial ${t.trial}${from}: ${trialFailureReason(t)}`);
       }
       if (trials.length > maxTrials) {
         lines.push(c.dim(`      … y ${trials.length - maxTrials} trial(s) más`));

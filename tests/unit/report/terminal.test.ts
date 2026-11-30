@@ -38,6 +38,7 @@ function t(
     pass,
     score: pass ? 1 : 0,
     costUsd: 0.0125,
+    cached: false,
     ...extra,
   };
 }
@@ -386,5 +387,29 @@ describe("rechazos, cortes y errores en el reporte", () => {
     [{ cyber: 2, bio: 1 }, "cyber ×2, bio"],
   ])("formatCounts(%j) = %j", (counts, text) => {
     expect(formatCounts(counts)).toBe(text);
+  });
+});
+
+describe("caché de respuestas en el reporte", () => {
+  it("dice cuántos trials vinieron de la caché y los marca en los fallos", () => {
+    const out = render(
+      result([
+        t("a", "m", 1, true, { cached: true }),
+        t("a", "m", 2, false, { cached: true, ...fail("no contiene") }),
+      ]),
+    );
+    expect(out).toContain(
+      "2 trial(s) con respuesta de la caché de respuestas: no cuentan en tokens ni costo de esta corrida (--no-cache para pedirlas de nuevo).",
+    );
+    expect(out).toContain("trial 2 (caché): no contiene");
+  });
+
+  it("avisa si no se pudo guardar en la caché", () => {
+    const out = render(result([t("a", "m", 1, true)], { cacheWriteError: "EACCES" }));
+    expect(out).toContain("⚠ No se pudo guardar en la caché de respuestas: EACCES");
+  });
+
+  it("sin caché no agrega nada", () => {
+    expect(render(result([t("a", "m", 1, true)]))).not.toContain("caché de respuestas");
   });
 });

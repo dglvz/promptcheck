@@ -1,4 +1,6 @@
 import pLimit from "p-limit";
+import { cacheKey } from "../cache/key.js";
+import type { ResponseCache } from "../cache/store.js";
 import type { Trial } from "../planner/plan.js";
 import { ProviderError, cachePrefixKey } from "../providers/provider.js";
 import type { CompletionResult, Provider, ProviderErrorKind } from "../providers/provider.js";
@@ -16,7 +18,10 @@ import { mapWithWarmup } from "./warmup.js";
  * - Con prompt caching, el primer trial de cada prefijo corre antes que el resto de ese
  *   prefijo (ver warmup.ts); sin eso, los trials en paralelo pagarían todos la escritura.
  *
- * La caché de respuestas y el tope de gasto (`--max-cost`) se agregan aquí en v0.2.
+ * - Con caché de respuestas, un trial que ya tiene respuesta guardada no llama al proveedor.
+ *   Solo se guardan respuestas completas: un error del proveedor nunca queda en la caché.
+ *
+ * El tope de gasto (`--max-cost`) se agrega aquí en v0.3.
  */
 
 export const DEFAULT_CONCURRENCY = 4;
@@ -30,7 +35,12 @@ export interface TrialError {
 }
 
 export type TrialOutcome =
-  | { status: "completed"; completion: CompletionResult }
+  | {
+      status: "completed";
+      completion: CompletionResult;
+      /** La respuesta vino de la caché de respuestas: no se llamó a la API en esta corrida. */
+      cached: boolean;
+    }
   | { status: "error"; error: TrialError }
   | { status: "skipped" };
 
@@ -39,6 +49,8 @@ export type TrialRun = TrialOutcome & { trial: Trial };
 export interface RunOptions {
   provider: Provider;
   concurrency?: number;
+  /** Caché de respuestas; sin ella (`--no-cache`), todos los trials llaman al proveedor. */
+  cache?: ResponseCache;
   /** Se llama al terminar cada trial (completado o con error), en orden de llegada. */
   onTrialDone?: (run: TrialRun, done: number, total: number) => void;
 }
@@ -47,6 +59,8 @@ export interface RunResult {
   runs: TrialRun[];
   /** Presente si la corrida se cortó por un error fatal. */
   aborted?: TrialError;
+  /** Primer fallo al guardar en la caché (la corrida sigue; solo se avisa). */
+  cacheWriteError?: string;
 }
 
 export function toTrialError(err: unknown): TrialError {
@@ -75,27 +89,48 @@ export async function runTrials(trials: readonly Trial[], options: RunOptions): 
 
   const limit = pLimit(concurrency);
   let aborted: TrialError | undefined;
+  let cacheWriteError: string | undefined;
   let done = 0;
+  const { cache } = options;
 
-  const runOne = async (trial: Trial): Promise<TrialRun> => {
-    if (aborted !== undefined) return { trial, status: "skipped" };
-
-    let run: TrialRun;
-    try {
-      const completion = await options.provider.complete(trial.request);
-      run = { trial, status: "completed", completion };
-    } catch (err) {
-      const error = toTrialError(err);
-      if (error.fatal) aborted ??= error;
-      run = { trial, status: "error", error };
-    }
+  const finish = (run: TrialRun): TrialRun => {
     done++;
     options.onTrialDone?.(run, done, trials.length);
     return run;
   };
 
+  const runOne = async (trial: Trial): Promise<TrialRun> => {
+    if (aborted !== undefined) return { trial, status: "skipped" };
+
+    const key = cache === undefined ? undefined : cacheKey(trial);
+    const hit = key === undefined ? undefined : await cache?.get(key);
+    if (hit !== undefined)
+      return finish({ trial, status: "completed", completion: hit, cached: true });
+
+    let run: TrialRun;
+    try {
+      const completion = await options.provider.complete(trial.request);
+      run = { trial, status: "completed", completion, cached: false };
+      if (key !== undefined) {
+        // Ya se pagó la respuesta: un fallo al guardarla no debe perderla ni cortar la corrida.
+        await cache?.set(key, completion).catch((err: unknown) => {
+          cacheWriteError ??= err instanceof Error ? err.message : String(err);
+        });
+      }
+    } catch (err) {
+      const error = toTrialError(err);
+      if (error.fatal) aborted ??= error;
+      run = { trial, status: "error", error };
+    }
+    return finish(run);
+  };
+
   // El primer trial de cada prefijo cacheable corre solo, para que los demás lean la caché.
   const runs = await mapWithWarmup(trials, limit, (t) => cachePrefixKey(t.request), runOne);
 
-  return aborted === undefined ? { runs } : { runs, aborted };
+  return {
+    runs,
+    ...(aborted === undefined ? {} : { aborted }),
+    ...(cacheWriteError === undefined ? {} : { cacheWriteError }),
+  };
 }

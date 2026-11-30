@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import type { ResponseCache } from "../../cache/store.js";
 import { ConfigError, formatIssue } from "../../config/errors.js";
 import { loadSuite } from "../../config/load.js";
 import type { Suite } from "../../config/schema.js";
@@ -17,11 +18,15 @@ export interface RunFlags {
   case?: string[];
   trials?: number;
   concurrency?: number;
+  /** `false` con `--no-cache`: ni lee ni escribe la caché de respuestas. */
+  cache?: boolean;
 }
 
 export interface RunDeps {
   /** Se crea recién cuando todas las suites son válidas, para no exigir credenciales antes. */
   createProvider: () => Provider;
+  /** Caché de respuestas (por defecto, `.promptcheck/cache/` en el directorio actual). */
+  createCache: () => ResponseCache;
   cwd: string;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
@@ -95,12 +100,14 @@ export async function runCommand(
   if (typeof loaded === "number") return loaded;
 
   const provider = deps.createProvider();
+  const cache = flags.cache === false ? undefined : deps.createCache();
   let passedSuites = 0;
   for (const [i, { file, display, suite }] of loaded.entries()) {
     if (i > 0) deps.stdout("");
     const result = await evaluateSuite(suite, file, {
       provider,
       plan,
+      ...(cache === undefined ? {} : { cache }),
       ...(flags.concurrency === undefined ? {} : { concurrency: flags.concurrency }),
       ...(deps.progress === undefined ? {} : { onTrialDone: deps.progress }),
     });

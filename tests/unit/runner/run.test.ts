@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Trial } from "../../../src/planner/plan.js";
+import { MemoryCache } from "../../../src/cache/store.js";
+import type { ResponseCache } from "../../../src/cache/store.js";
 import { FakeProvider, failure, refusal } from "../../../src/providers/fake.js";
 import { ProviderError } from "../../../src/providers/provider.js";
 import { DEFAULT_CONCURRENCY, runTrials, toTrialError } from "../../../src/runner/run.js";
@@ -144,5 +146,59 @@ describe("toTrialError", () => {
       fatal: false,
     });
     expect(toTrialError("texto")).toMatchObject({ message: "texto" });
+  });
+});
+
+describe("runTrials con caché de respuestas", () => {
+  it("la segunda corrida lee de la caché y no llama al proveedor", async () => {
+    const cache = new MemoryCache();
+    const first = new FakeProvider().when({}, (req) => `r-${req.user}`);
+    const a = await runTrials(trials(3), { provider: first, cache });
+    expect(a.runs.map((r) => r.status === "completed" && r.cached)).toEqual([false, false, false]);
+    expect(cache.entries.size).toBe(3);
+
+    const second = new FakeProvider({ default: "no debería usarse" });
+    const b = await runTrials(trials(3), { provider: second, cache });
+    expect(second.calls).toHaveLength(0);
+    expect(statuses(b.runs)).toEqual(statuses(a.runs));
+    expect(b.runs.map((r) => r.status === "completed" && r.cached)).toEqual([true, true, true]);
+  });
+
+  it("nunca guarda errores del proveedor", async () => {
+    const cache = new MemoryCache();
+    const fake = new FakeProvider().when({ user: "pregunta 1" }, failure("overloaded"));
+    fake.when({}, "ok");
+    const { runs } = await runTrials(trials(2), { provider: fake, cache });
+    expect(runs.map((r) => r.status)).toEqual(["completed", "error"]);
+    expect(cache.entries.size).toBe(1);
+  });
+
+  it("guarda rechazos y cortes: son la respuesta de una llamada ya pagada", async () => {
+    const cache = new MemoryCache();
+    await runTrials(trials(1), {
+      provider: new FakeProvider().when({}, refusal("cyber")),
+      cache,
+    });
+    expect([...cache.entries.values()][0]?.stopReason).toBe("refusal");
+  });
+
+  it("un fallo al guardar no pierde la respuesta ni corta la corrida", async () => {
+    const broken: ResponseCache = {
+      get: () => Promise.resolve(undefined),
+      set: () => Promise.reject(new Error("disco lleno")),
+    };
+    const { runs, cacheWriteError } = await runTrials(trials(2), {
+      provider: new FakeProvider({ default: "ok" }),
+      cache: broken,
+    });
+    expect(statuses(runs)).toEqual(["ok", "ok"]);
+    expect(cacheWriteError).toBe("disco lleno");
+  });
+
+  it("sin caché, todos los trials llaman al proveedor", async () => {
+    const fake = new FakeProvider({ default: "ok" });
+    const { runs } = await runTrials(trials(2), { provider: fake });
+    expect(fake.calls).toHaveLength(2);
+    expect(runs.every((r) => r.status === "completed" && !r.cached)).toBe(true);
   });
 });

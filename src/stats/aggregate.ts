@@ -45,9 +45,15 @@ export interface ModelStats {
   flakyCases: string[];
   failingCases: string[];
   latency: { p50: number; p95: number } | null;
+  /** Tokens pedidos a la API en esta corrida (sin las respuestas de la caché de respuestas). */
   tokens: TokenTotals;
-  /** Costo del prompt evaluado en USD; `null` si el modelo no tiene precio conocido. */
+  /**
+   * Gasto del prompt evaluado en esta corrida, en USD (sin las respuestas de la caché de
+   * respuestas); `null` si el modelo no tiene precio conocido.
+   */
   costUsd: number | null;
+  /** Trials cuya respuesta vino de la caché de respuestas. */
+  cachedTrials: number;
   /**
    * La suite pidió prompt caching pero ningún trial leyó ni escribió caché: casi siempre el
    * system está por debajo del mínimo cacheable del modelo (512 tokens en los modelos 5.5).
@@ -172,7 +178,10 @@ export function aggregate(result: SuiteResult): SuiteStats {
     const passRate = ran.length === 0 ? null : mean(ran.map((c) => c.rate));
     const completions = trials.flatMap((t) => (t.completion ? [t.completion] : []));
     const latencies = completions.map((c) => c.latencyMs);
-    const tokens = sumUsage(completions.map((c) => c.usage));
+    // Tokens, costo y caché de prompts miden lo que se pidió a la API en esta corrida: las
+    // respuestas que vinieron de la caché de respuestas no cuentan.
+    const fresh = trials.filter((t) => !t.cached);
+    const tokens = sumUsage(fresh.flatMap((t) => (t.completion ? [t.completion.usage] : [])));
 
     models.push({
       model,
@@ -189,8 +198,10 @@ export function aggregate(result: SuiteResult): SuiteStats {
           ? null
           : { p50: percentile(latencies, 50), p95: percentile(latencies, 95) },
       tokens,
-      costUsd: sumCosts(trials.map((t) => t.costUsd)),
-      cacheUnused: result.cacheSystem && completions.length > 0 && noCacheActivity(tokens),
+      costUsd: sumCosts(fresh.map((t) => t.costUsd)),
+      cachedTrials: trials.length - fresh.length,
+      cacheUnused:
+        result.cacheSystem && fresh.some((t) => t.completion !== null) && noCacheActivity(tokens),
       refusals: countBy(
         completions.filter((c) => c.stopReason === "refusal"),
         (c) => c.refusalCategory ?? "unspecified",

@@ -61,6 +61,7 @@ Con más de un modelo, el reporte agrega la matriz caso × modelo (`3/3 ✔`, `1
 | `-c, --case <ids>`  | Solo estos casos (repetible o separados por comas)                         |
 | `-t, --trials <n>`  | Repeticiones por caso y modelo (reemplaza la de la suite)                  |
 | `--concurrency <n>` | Llamadas simultáneas a la API (por defecto 4)                              |
+| `--no-cache`        | No usa la caché de respuestas (ni lee ni guarda)                           |
 | `--no-color`        | Salida sin colores                                                         |
 
 ### Aserciones
@@ -98,6 +99,23 @@ prompt del costo del juez.
 - Claude Haiku 5.5 cobra más cuando el prompt pasa de 100.000 tokens (contando las lecturas y
   escrituras de caché); el cálculo elige el tramo en cada petición.
 - No incluye fast mode, Batches ni el recargo de `inference_geo: "us"`.
+
+### Caché de respuestas
+
+Cada respuesta se guarda en `.promptcheck/cache/` (ignorado en git). Si vuelves a correr la suite
+sin cambiar el prompt, el trial usa la respuesta guardada en vez de llamar a la API: sirve para
+ajustar aserciones o rúbricas sin pagar de nuevo.
+
+- La clave es un SHA-256 del modelo, el system, el mensaje del usuario, `max_tokens`, el `effort`
+  y el número de trial. Cambiar cualquiera de ellos pide una respuesta nueva; con `trials: 3` se
+  guardan tres respuestas distintas.
+- Solo se guardan respuestas completas (también los rechazos y los cortes por `max_tokens`); un
+  error de la API nunca.
+- El reporte dice cuántos trials vinieron de la caché: no suman tokens ni costo en esa corrida,
+  aunque `cost_below` y `latency_below` se evalúan con los valores de la respuesta original.
+- El juez LLM no se cachea: vuelve a evaluar cada respuesta.
+- `--no-cache` pide todo de nuevo sin leer ni guardar. Para borrar la caché, elimina la carpeta
+  `.promptcheck/cache/`.
 
 ### Códigos de salida
 

@@ -1,18 +1,17 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 import pc from "picocolors";
 import { FileCache } from "../cache/store.js";
 import { AnthropicProvider } from "../providers/anthropic.js";
 import { VERSION } from "../version.js";
+import { baselineSaveCommand } from "./commands/baseline.js";
 import { reportCommand } from "./commands/report.js";
 import type { ReportFlags } from "./commands/report.js";
-import { DEFAULT_OUT_DIR, runCommand } from "./commands/run.js";
+import { runCommand } from "./commands/run.js";
 import type { RunDeps, RunFlags } from "./commands/run.js";
 import { EXIT } from "./exit-codes.js";
-
-/** Caché de respuestas, relativa al directorio actual (ignorada en git). */
-export const CACHE_DIR = ".promptcheck/cache";
+import { CACHE_DIR, DEFAULT_OUT_DIR } from "./paths.js";
 
 /** Dependencias de la CLI; en las pruebas se reemplazan (proveedor falso, salida capturada). */
 export type CliDeps = RunDeps;
@@ -25,6 +24,7 @@ export function defaultDeps(): CliDeps {
       }
     : undefined;
   const cwd = process.cwd();
+  const summary = process.env.GITHUB_STEP_SUMMARY;
   return {
     createProvider: () => new AnthropicProvider(),
     createCache: () => new FileCache(join(cwd, CACHE_DIR)),
@@ -38,7 +38,9 @@ export function defaultDeps(): CliDeps {
       await writeFile(path, content, "utf8");
     },
     readFile: (path) => readFile(path, "utf8"),
+    appendFile: (path, content) => appendFile(path, content, "utf8"),
     now: () => new Date(),
+    ...(summary === undefined || summary === "" ? {} : { githubStepSummary: summary }),
   };
 }
 
@@ -120,11 +122,28 @@ export function createProgram(
       "--out <carpeta>",
       `dónde escribir run.json y report.html (por defecto ${DEFAULT_OUT_DIR})`,
     )
+    .option(
+      "--ci",
+      "modo CI: sin colores, compara con el baseline, escribe el resumen de GitHub y sale con 1 si hay regresión",
+    )
     .option("--no-cache", "no usa la caché de respuestas (ni lee ni guarda)")
     .option("--no-color", "salida sin colores")
     .action(async (paths: string[], opts: RunOptions) => {
       const { color, ...flags } = opts;
-      setExit(await runCommand(paths, flags, { ...deps, color: deps.color && color }));
+      const useColor = deps.color && color && flags.ci !== true;
+      setExit(await runCommand(paths, flags, { ...deps, color: useColor }));
+    });
+
+  program
+    .command("baseline")
+    .description("administra el baseline contra el que compara `run --ci`")
+    .command("save")
+    .description(
+      "guarda las tasas de la última corrida como baseline (.baseline/<suite>.json junto a cada suite)",
+    )
+    .argument("[run.json]", `reporte de la corrida (por defecto ${DEFAULT_OUT_DIR}/run.json)`)
+    .action(async (input: string | undefined) => {
+      setExit(await baselineSaveCommand(input, deps));
     });
 
   program

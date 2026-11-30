@@ -19,6 +19,7 @@ function cli(
   fake: FakeProvider,
   cache: ResponseCache = new MemoryCache(),
   files = new Map<string, string>(),
+  overrides: Partial<CliDeps> = {},
 ) {
   const out: string[] = [];
   const err: string[] = [];
@@ -39,11 +40,16 @@ function cli(
         ? Promise.reject(new Error(`ENOENT: ${path}`))
         : Promise.resolve(content);
     },
+    appendFile: (path, content) => {
+      files.set(path, (files.get(path) ?? "") + content);
+      return Promise.resolve();
+    },
     now: () => new Date("2026-12-01T10:00:00Z"),
     cwd: FIXTURES,
     stdout: (s) => out.push(s),
     stderr: (s) => err.push(s),
     color: false,
+    ...overrides,
   };
   return {
     run: (...args: string[]) => runCli(args, deps),
@@ -385,5 +391,104 @@ describe("reportes JSON y HTML", () => {
     const c = cli(echo(), new MemoryCache(), files);
     expect(await c.run("report", file)).toBe(2);
     expect(c.stderr()).toContain(message);
+  });
+});
+
+describe("baseline y --ci", () => {
+  const BASELINE = join(FIXTURES, "cli", "ok", ".baseline", "saludo.json");
+  const SUMMARY = join(FIXTURES, "summary.md");
+  const failsLuis = () =>
+    new FakeProvider().when({}, (req) => (req.user.includes("Luis") ? "Hola" : "Hola Ana"));
+
+  /** Corre la suite de saludo y guarda su baseline; devuelve los archivos en memoria. */
+  async function withBaseline(): Promise<Map<string, string>> {
+    const files = new Map<string, string>();
+    expect(await cli(echo(), new MemoryCache(), files).run("run", "cli/ok/saludo.yaml")).toBe(0);
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("baseline", "save")).toBe(0);
+    expect(c.stdout()).toMatch(/Baseline de "Saludo": cli.ok.\.baseline.saludo\.json/);
+    return files;
+  }
+
+  it("baseline save guarda solo tasas, junto a la suite", async () => {
+    const files = await withBaseline();
+    const saved = JSON.parse(files.get(BASELINE) ?? "{}") as Record<string, unknown>;
+    expect(saved).toMatchObject({
+      formatVersion: 1,
+      suite: "Saludo",
+      savedAt: "2026-12-01T10:00:00.000Z",
+      models: [{ model: "claude-haiku-5-5", passRate: 1, executed: 4, passed: 4 }],
+    });
+    expect(files.get(BASELINE)).not.toContain("Hola");
+  });
+
+  it("--ci sin regresión sale con 0 y escribe el resumen de GitHub", async () => {
+    const files = await withBaseline();
+    const c = cli(echo(), new MemoryCache(), files, { githubStepSummary: SUMMARY, color: true });
+    expect(await c.run("run", "cli/ok/saludo.yaml", "--ci", "--no-cache")).toBe(0);
+    expect(c.stdout()).toContain("✔ Sin regresiones contra el baseline");
+    expect(c.stdout()).not.toContain("\u001b[");
+    expect(files.get(SUMMARY)).toContain("## promptcheck: ✔ todo aprobado");
+    expect(files.get(SUMMARY)).toContain("| claude-haiku-5-5 | 100 % ✔ | 100 % | 0 pts |");
+  });
+
+  it("--ci con regresión sale con 1 aunque la suite pase el umbral", async () => {
+    // Umbral del 50 %: sin Luis la suite sigue aprobando, pero el caso se rompió.
+    const files = new Map<string, string>();
+    await cli(echo(), new MemoryCache(), files).run("run", "cli/ci/umbral-bajo.yaml");
+    await cli(echo(), new MemoryCache(), files).run("baseline", "save");
+    const c = cli(failsLuis(), new MemoryCache(), files, { githubStepSummary: SUMMARY });
+    expect(await c.run("run", "cli/ci/umbral-bajo.yaml", "--ci", "--no-cache")).toBe(1);
+    const out = c.stdout();
+    expect(out).toContain("✔ Suite aprobada");
+    expect(out).toContain("│ claude-haiku-5-5 │ 100 %    │ 50 %  │ −50 pts ✘  │");
+    expect(out).toContain("✘ luis · claude-haiku-5-5 (2/2 → 0/2)");
+    expect(out).toContain("✘ Regresión contra el baseline");
+    expect(files.get(SUMMARY)).toContain("## promptcheck: ✘ falló");
+    expect(files.get(SUMMARY)).toContain("✔ Suite aprobada · ✘ regresión contra el baseline");
+  });
+
+  it("sin baseline avisa y no falla por eso", async () => {
+    const c = cli(echo());
+    expect(await c.run("run", "cli/ok/saludo.yaml", "--ci")).toBe(0);
+    expect(c.stdout()).toMatch(/⚠ Sin baseline \(cli.ok.\.baseline.saludo\.json\): no se compara/);
+  });
+
+  it("sin --ci no compara", async () => {
+    const files = await withBaseline();
+    const c = cli(failsLuis(), new MemoryCache(), files, { githubStepSummary: SUMMARY });
+    expect(await c.run("run", "cli/ok/saludo.yaml", "--no-cache")).toBe(1);
+    expect(c.stdout()).not.toContain("baseline");
+    expect(files.has(SUMMARY)).toBe(false);
+  });
+
+  it("un baseline inválido es error de configuración antes de gastar", async () => {
+    const files = new Map([[BASELINE, '{"formatVersion": 1, "suite": 3}']]);
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("run", "cli/ok/saludo.yaml", "--ci")).toBe(2);
+    expect(c.providerCreated()).toBe(false);
+    expect(c.stderr()).toMatch(/no es un baseline válido en suite/);
+  });
+
+  it("baseline save rechaza una corrida incompleta o inexistente", async () => {
+    const files = new Map<string, string>();
+    const fake = new FakeProvider().when({}, failure("authentication"));
+    expect(await cli(fake, new MemoryCache(), files).run("run", "cli/ok/saludo.yaml")).toBe(4);
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("baseline", "save")).toBe(2);
+    expect(c.stderr()).toContain("la corrida está incompleta (Saludo se detuvo antes de terminar)");
+    expect(files.has(BASELINE)).toBe(false);
+
+    const empty = cli(echo());
+    expect(await empty.run("baseline", "save")).toBe(2);
+    expect(empty.stderr()).toContain("Corre primero `promptcheck run`");
+  });
+
+  it("avisa si la corrida estaba filtrada", async () => {
+    const files = new Map<string, string>();
+    await cli(echo(), new MemoryCache(), files).run("run", "cli/ok/saludo.yaml", "-c", "ana");
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("baseline", "save")).toBe(0);
+    expect(c.stdout()).toContain("el baseline solo tendrá esos modelos y casos");
   });
 });

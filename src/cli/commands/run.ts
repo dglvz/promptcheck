@@ -8,7 +8,10 @@ import type { PlanOptions, Trial } from "../../planner/plan.js";
 import { priceFor } from "../../pricing/cost.js";
 import { ProviderError } from "../../providers/provider.js";
 import type { Provider } from "../../providers/provider.js";
+import { renderBaselineComparison } from "../../report/baseline.js";
 import { formatRange, renderEstimateReport } from "../../report/estimate.js";
+import { renderGithubSummary } from "../../report/github.js";
+import type { SummarySuite } from "../../report/github.js";
 import { renderHtmlReport } from "../../report/html.js";
 import { RUN_FORMAT_VERSION, serializeRunReport } from "../../report/json.js";
 import type { RunReport } from "../../report/json.js";
@@ -20,11 +23,14 @@ import { Budget } from "../../runner/budget.js";
 import { countTrialTokens } from "../../runner/estimate.js";
 import { evaluateSuite } from "../../runner/evaluate.js";
 import { aggregate } from "../../stats/aggregate.js";
+import { BaselineFormatError, compareToBaseline, parseBaseline } from "../../stats/baseline.js";
+import type { Baseline } from "../../stats/baseline.js";
 import { summarizeEstimate } from "../../stats/estimate.js";
 import type { SuiteEstimate } from "../../stats/estimate.js";
 import { EXIT } from "../exit-codes.js";
 import type { ExitCode } from "../exit-codes.js";
 import { UsageError, findSuiteFiles } from "../files.js";
+import { DEFAULT_OUT_DIR, baselinePath } from "../paths.js";
 
 export interface RunFlags {
   model?: string[];
@@ -37,6 +43,8 @@ export interface RunFlags {
   dryRun?: boolean;
   /** Carpeta de los reportes (`--out`); por defecto, `DEFAULT_OUT_DIR`. */
   out?: string;
+  /** Modo CI: compara con el baseline y escribe el resumen de GitHub (`--ci`). */
+  ci?: boolean;
   /** `false` con `--no-cache`: ni lee ni escribe la caché de respuestas. */
   cache?: boolean;
 }
@@ -56,6 +64,10 @@ export interface RunDeps {
   writeFile: (path: string, content: string) => Promise<void>;
   /** Lee un archivo de texto (`promptcheck report`). */
   readFile: (path: string) => Promise<string>;
+  /** Agrega texto al final de un archivo (el resumen de GitHub). */
+  appendFile: (path: string, content: string) => Promise<void>;
+  /** `$GITHUB_STEP_SUMMARY` si se corre en GitHub Actions. */
+  githubStepSummary?: string;
   /** Reloj para las fechas del reporte. */
   now: () => Date;
 }
@@ -65,6 +77,29 @@ interface LoadedSuite {
   display: string;
   suite: Suite;
   trials: Trial[];
+  /** Ruta del baseline de la suite, relativa al directorio actual. */
+  baselineFile: string;
+  /** Solo con `--ci` y si el baseline existe. */
+  baseline?: Baseline;
+}
+
+/**
+ * Lee el baseline de una suite. Si no existe (o no se puede leer) devuelve `undefined`: la
+ * suite simplemente no se compara. Si existe pero es inválido, lanza: es un error de
+ * configuración que hay que ver antes de gastar.
+ */
+async function readBaseline(
+  path: string,
+  shown: string,
+  deps: RunDeps,
+): Promise<Baseline | undefined> {
+  let raw: string;
+  try {
+    raw = await deps.readFile(path);
+  } catch {
+    return undefined;
+  }
+  return parseBaseline(raw, shown);
 }
 
 /** Modelos (y juez) sin precio conocido: con ellos no se puede respetar `--max-cost`. */
@@ -79,7 +114,7 @@ async function loadAll(
   paths: readonly string[],
   plan: PlanOptions,
   deps: RunDeps,
-  requirePrices: boolean,
+  options: { requirePrices: boolean; withBaselines: boolean },
 ): Promise<LoadedSuite[] | ExitCode> {
   let files: string[];
   try {
@@ -99,17 +134,29 @@ async function loadAll(
     try {
       const suite = await loadSuite(file);
       const trials = planSuite(suite, plan); // valida filtros y trials sin ejecutar nada
-      const unpriced = requirePrices ? unpricedModels(suite, trials) : [];
+      const unpriced = options.requirePrices ? unpricedModels(suite, trials) : [];
       if (unpriced.length > 0) {
         problems.push(
           `${display}  --max-cost necesita el precio de cada modelo; sin precio: ${unpriced.join(", ")}`,
         );
       }
-      loaded.push({ file, display, suite, trials });
+      const baselineFile = baselinePath(file);
+      const baselineShown = relative(deps.cwd, baselineFile) || baselineFile;
+      const baseline = options.withBaselines
+        ? await readBaseline(baselineFile, baselineShown, deps)
+        : undefined;
+      loaded.push({
+        file,
+        display,
+        suite,
+        trials,
+        baselineFile: baselineShown,
+        ...(baseline === undefined ? {} : { baseline }),
+      });
     } catch (err) {
       if (err instanceof ConfigError) {
         problems.push(...err.issues.map((i) => formatIssue({ ...i, file: display })));
-      } else if (err instanceof PlanError) {
+      } else if (err instanceof PlanError || err instanceof BaselineFormatError) {
         problems.push(`${display}  ${err.message}`);
       } else {
         throw err;
@@ -136,7 +183,11 @@ export async function runCommand(
     ...(flags.trials === undefined ? {} : { trials: flags.trials }),
   };
 
-  const loaded = await loadAll(paths, plan, deps, flags.maxCost !== undefined);
+  const ci = flags.ci === true;
+  const loaded = await loadAll(paths, plan, deps, {
+    requirePrices: flags.maxCost !== undefined,
+    withBaselines: ci,
+  });
   if (typeof loaded === "number") return loaded;
 
   const provider = deps.createProvider();
@@ -147,8 +198,9 @@ export async function runCommand(
   const budget = flags.maxCost === undefined ? undefined : new Budget(flags.maxCost);
   const results: SuiteResult[] = [];
   let exitCode: ExitCode | undefined;
+  const summary: SummarySuite[] = [];
   let passedSuites = 0;
-  for (const [i, { file, display, suite }] of loaded.entries()) {
+  for (const [i, { file, display, suite, baseline, baselineFile }] of loaded.entries()) {
     if (i > 0) deps.stdout("");
     const result = await evaluateSuite(suite, file, {
       provider,
@@ -163,18 +215,40 @@ export async function runCommand(
     const stats = aggregate(result);
     deps.stdout(renderTerminalReport(shown, stats, { color: deps.color }));
 
-    if (result.aborted || result.budgetStopped) {
+    // En --ci se compara con el baseline; una corrida incompleta no se compara (no es justo).
+    const complete = result.aborted === undefined && result.budgetStopped === undefined;
+    const comparison =
+      ci && complete && baseline !== undefined
+        ? compareToBaseline(stats, baseline, suite.thresholds.max_regression)
+        : null;
+    if (ci && complete) {
+      deps.stdout("");
+      deps.stdout(renderBaselineComparison(comparison, { color: deps.color, file: baselineFile }));
+    }
+    summary.push({ suite: shown, stats, comparison, baselineFile });
+
+    if (!complete) {
       const left = loaded.length - i - 1;
       if (left > 0) deps.stderr(`No se corrieron ${left} suite(s) restante(s).`);
       exitCode = result.aborted ? EXIT.API : EXIT.BUDGET;
       break;
     }
-    if (stats.pass) passedSuites++;
+    if (stats.pass && comparison?.regression !== true) passedSuites++;
   }
 
   if (exitCode === undefined) {
     if (loaded.length > 1) deps.stdout(`\n${passedSuites}/${loaded.length} suites aprobadas.`);
     exitCode = passedSuites === loaded.length ? EXIT.OK : EXIT.FAILED;
+  }
+
+  if (ci && deps.githubStepSummary !== undefined) {
+    try {
+      await deps.appendFile(deps.githubStepSummary, renderGithubSummary(summary, exitCode));
+    } catch (err) {
+      deps.stderr(
+        `No se pudo escribir el resumen de GitHub: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   const report: RunReport = {
@@ -196,9 +270,6 @@ export async function runCommand(
   await writeReports(report, resolve(deps.cwd, flags.out ?? DEFAULT_OUT_DIR), deps);
   return exitCode;
 }
-
-/** Dónde se escriben `run.json` y `report.html` si no se pasa `--out` (ignorado en git). */
-export const DEFAULT_OUT_DIR = ".promptcheck/last-run";
 
 /**
  * Escribe el JSON y el HTML de la corrida. Un fallo al escribir se avisa pero no cambia el

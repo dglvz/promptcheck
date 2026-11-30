@@ -64,6 +64,7 @@ Con más de un modelo, el reporte agrega la matriz caso × modelo (`3/3 ✔`, `1
 | `--max-cost <usd>`  | Deja de llamar a la API al llegar a ese gasto (código de salida 3)               |
 | `--dry-run`         | Estima el costo contando tokens, sin generar respuestas                          |
 | `--out <carpeta>`   | Dónde escribir `run.json` y `report.html` (por defecto `.promptcheck/last-run/`) |
+| `--ci`              | Compara con el baseline, escribe el resumen de GitHub y falla si hay regresión   |
 | `--no-cache`        | No usa la caché de respuestas (ni lee ni guarda)                                 |
 | `--no-color`        | Salida sin colores                                                               |
 
@@ -159,12 +160,38 @@ si la corrida se detuvo:
 `promptcheck report <run.json>` regenera el HTML desde un JSON sin llamar a la API (por defecto,
 `report.html` junto al JSON; `-o` para otra ruta). `--dry-run` no escribe reportes.
 
+### Baseline y modo CI
+
+El baseline es una corrida de referencia para detectar regresiones al cambiar un prompt o un
+modelo:
+
+```
+promptcheck run evals/          # corrida que quieres tomar como referencia
+promptcheck baseline save       # guarda evals/.baseline/<suite>.json; versiónalo en git
+```
+
+- Guarda solo las tasas de aprobación por modelo y por caso (nada de prompts ni respuestas), en
+  `.baseline/<suite>.json` junto a cada suite. Toma `.promptcheck/last-run/run.json` o el
+  `run.json` que le indiques.
+- No guarda una corrida incompleta (detenida por un error fatal o por `--max-cost`) y avisa si
+  estaba filtrada con `--model` o `--case`.
+
+`promptcheck run --ci` compara cada suite con su baseline:
+
+- Hay **regresión** si la tasa de un modelo cae más de `thresholds.max_regression` (por defecto
+  5 puntos), o si un caso que aprobaba en todos sus trials ahora falla en todos.
+- Sale con código 1 si hay regresión o alguna suite queda bajo `pass_rate`.
+- Muestra la tabla de diferencias y los casos que dejaron de aprobar. Los modelos nuevos (o con
+  otro `effort`) y las suites sin baseline se informan, pero no fallan.
+- No usa colores, y en GitHub Actions agrega un resumen en Markdown a `$GITHUB_STEP_SUMMARY`.
+- Un baseline inválido es un error de configuración (código 2) antes de gastar.
+
 ### Códigos de salida
 
 | Código | Significado                                                                |
 | ------ | -------------------------------------------------------------------------- |
 | `0`    | Todo aprobado                                                              |
-| `1`    | Alguna suite bajo el umbral                                                |
+| `1`    | Alguna suite bajo el umbral o, con `--ci`, con regresión                   |
 | `2`    | Error de configuración (YAML inválido, ruta o flag incorrectos)            |
 | `3`    | Tope de gasto alcanzado (`--max-cost`)                                     |
 | `4`    | Error de API no recuperable (credenciales, facturación, petición inválida) |

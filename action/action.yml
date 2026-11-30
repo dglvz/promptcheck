@@ -1,7 +1,7 @@
 # GitHub Action de ejemplo: corre promptcheck en modo CI.
 #
 #   - uses: actions/checkout@v7
-#   - uses: dglvz/promptcheck/action@v0.2.0
+#   - uses: dglvz/promptcheck/action@v0.3.0
 #     with:
 #       anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
 #       paths: evals
@@ -31,7 +31,7 @@ inputs:
   version:
     description: Versión de promptcheck en npm.
     required: false
-    default: "0.2.0"
+    default: "0.3.0"
   upload-report:
     description: Sube run.json y report.html como artefacto (contienen prompts y respuestas).
     required: false

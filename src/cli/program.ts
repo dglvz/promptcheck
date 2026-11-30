@@ -33,6 +33,16 @@ export function defaultDeps(): CliDeps {
   };
 }
 
+const positiveNumber = (name: string) => (value: string) => {
+  const n = Number(value);
+  if (value.trim() === "" || !Number.isFinite(n) || n <= 0) {
+    throw new InvalidArgumentError(
+      `${name} debe ser un número mayor que 0 (en USD, por ejemplo 0.50)`,
+    );
+  }
+  return n;
+};
+
 const positiveInt = (name: string) => (value: string) => {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) {
@@ -91,6 +101,12 @@ export function createProgram(
       "llamadas simultáneas (por defecto 4)",
       positiveInt("--concurrency"),
     )
+    .option(
+      "--max-cost <usd>",
+      "deja de llamar a la API al llegar a este gasto en USD (código de salida 3)",
+      positiveNumber("--max-cost"),
+    )
+    .option("--dry-run", "estima el costo contando tokens, sin generar respuestas")
     .option("--no-cache", "no usa la caché de respuestas (ni lee ni guarda)")
     .option("--no-color", "salida sin colores")
     .action(async (paths: string[], opts: RunOptions) => {

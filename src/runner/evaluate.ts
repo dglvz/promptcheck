@@ -10,6 +10,8 @@ import { ProviderError } from "../providers/provider.js";
 import type { CompletionResult, Provider } from "../providers/provider.js";
 import { DEFAULT_CONCURRENCY, runTrials, toTrialError } from "./run.js";
 import type { TrialError, TrialRun } from "./run.js";
+import { withBudget } from "./budget.js";
+import type { Budget } from "./budget.js";
 import { mapWithWarmup } from "./warmup.js";
 
 /**
@@ -25,6 +27,8 @@ export interface TrialResult {
   status: TrialRun["status"];
   completion: CompletionResult | null;
   error?: TrialError;
+  /** Solo si `status === "skipped"`: por qué no se ejecutó. */
+  skipReason?: "aborted" | "budget";
   grades: GradeResult[];
   pass: boolean;
   score: number;
@@ -56,6 +60,11 @@ export interface SuiteResult {
   aborted?: TrialError;
   /** Primer fallo al guardar una respuesta en la caché (la corrida siguió). */
   cacheWriteError?: string;
+  /**
+   * Presente si `--max-cost` dejó trials o llamadas al juez sin hacer. `spentUsd` es lo gastado
+   * en toda la corrida (el tope se comparte entre suites) al terminar esta suite.
+   */
+  budgetStopped?: { limitUsd: number; spentUsd: number };
 }
 
 export interface EvaluateOptions {
@@ -66,6 +75,8 @@ export interface EvaluateOptions {
   concurrency?: number;
   /** Caché de respuestas de los trials (el juez no se cachea). */
   cache?: ResponseCache;
+  /** Tope de gasto (`--max-cost`) para los trials y el juez. */
+  budget?: Budget;
   onTrialDone?: (done: number, total: number) => void;
 }
 
@@ -95,6 +106,7 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
       ...base,
       completion: null,
       ...(run.status === "error" ? { error: run.error } : {}),
+      ...(run.status === "skipped" ? { skipReason: run.reason } : {}),
       grades: [],
       pass: false,
       score: 0,
@@ -132,6 +144,7 @@ export async function evaluateSuite(
   const { runs, aborted, cacheWriteError } = await runTrials(plan, {
     provider: options.provider,
     ...(options.cache === undefined ? {} : { cache: options.cache }),
+    ...(options.budget === undefined ? {} : { budget: options.budget }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     ...(options.onTrialDone === undefined
       ? {}
@@ -139,7 +152,10 @@ export async function evaluateSuite(
   });
 
   // El juez también llama a la API: sus llamadas respetan el mismo límite de concurrencia.
-  const judgeProvider = stopAfterFatal(options.judgeProvider ?? options.provider);
+  const baseJudge = options.judgeProvider ?? options.provider;
+  const judgeProvider = stopAfterFatal(
+    options.budget === undefined ? baseJudge : withBudget(baseJudge, options.budget),
+  );
   const judge: JudgeContext | undefined =
     suite.judge === undefined
       ? undefined
@@ -176,6 +192,14 @@ export async function evaluateSuite(
     results,
     ...(stopped === undefined ? {} : { aborted: stopped }),
     ...(cacheWriteError === undefined ? {} : { cacheWriteError }),
+    ...(options.budget?.stoppedSomething === true
+      ? {
+          budgetStopped: {
+            limitUsd: options.budget.limitUsd,
+            spentUsd: options.budget.spentUsd,
+          },
+        }
+      : {}),
   };
 }
 
@@ -197,5 +221,6 @@ export function stopAfterFatal(provider: Provider): Provider & { fatal(): TrialE
         throw err;
       }
     },
+    countTokens: (req) => provider.countTokens(req),
   };
 }

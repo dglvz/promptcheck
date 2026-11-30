@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Suite } from "../../../src/config/schema.js";
 import type { SuiteInput } from "../../../src/config/schema.js";
 import { FakeProvider, failure, refusal } from "../../../src/providers/fake.js";
+import { Budget } from "../../../src/runner/budget.js";
 import { describeStop, evaluateSuite, stopAfterFatal } from "../../../src/runner/evaluate.js";
 
 const suite = (overrides: Partial<SuiteInput> = {}) =>
@@ -195,5 +196,50 @@ describe("errores fatales del juez", () => {
     expect(inner.calls).toHaveLength(2);
     expect(guarded.fatal()).toMatchObject({ kind: "permission", fatal: true });
     expect(guarded.name).toBe("fake");
+  });
+});
+
+describe("tope de gasto con juez", () => {
+  it("el juez respeta el tope: las evaluaciones que no se hacen quedan como no evaluables", async () => {
+    const model = new FakeProvider({ default: "Resumen: uno dos" });
+    // Opus 5.5: 100.000 tokens de entrada = US$0,40 por llamada al juez.
+    const judge = new FakeProvider({
+      default: { text: verdict(0.9), usage: { input: 100_000, output: 0 } },
+    });
+    const budget = new Budget(0.5);
+    const result = await evaluateSuite(suite(), "s.yaml", {
+      provider: model,
+      judgeProvider: judge,
+      budget,
+      concurrency: 1,
+    });
+    expect(model.calls).toHaveLength(4);
+    expect(judge.calls).toHaveLength(2);
+    const judged = result.results.flatMap((t) => t.grades.filter((g) => g.reason.includes("juez")));
+    expect(judged.filter((g) => g.error === true)).toHaveLength(2);
+    expect(judged.find((g) => g.error === true)?.reason).toContain("[budget] se alcanzó el tope");
+    expect(result.budgetStopped?.limitUsd).toBe(0.5);
+    expect(result.budgetStopped?.spentUsd).toBeGreaterThan(0.8);
+    expect(result.aborted).toBeUndefined();
+  });
+
+  it("los trials omitidos por el tope registran el motivo", async () => {
+    const model = new FakeProvider({
+      default: { text: "uno", usage: { input: 1_000_000, output: 0 } },
+    });
+    const result = await evaluateSuite(
+      suite({
+        judge: undefined,
+        cases: [{ id: "a", vars: { texto: "uno" }, expect: [{ type: "contains", value: "uno" }] }],
+      }),
+      "s.yaml",
+      {
+        provider: model,
+        budget: new Budget(0.01),
+        concurrency: 1,
+      },
+    );
+    expect(result.results.map((t) => t.skipReason)).toEqual([undefined, "budget"]);
+    expect(result.budgetStopped).toBeDefined();
   });
 });

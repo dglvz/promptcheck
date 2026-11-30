@@ -1,0 +1,6 @@
+# Falsos positivos revisados a mano. Cada línea es la huella exacta de un hallazgo
+# (commit:archivo:regla:línea), así que no oculta nada nuevo.
+
+# Texto de ayuda de `init` ("ANTHROPIC_API_KEY=... (solo se lee del entorno)"): no es una
+# clave. La redacción se cambió en el commit siguiente; esto cubre solo el commit original.
+171a171b75ff26a9133f9a3ebeec3c0edcc2bf89:src/cli/commands/init.ts:generic-api-key:65

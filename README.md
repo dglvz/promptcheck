@@ -8,6 +8,15 @@ Mini framework para evaluar prompts de Claude como si fueran pruebas unitarias: 
 
 ## Uso
 
+Para empezar en un proyecto, `init` crea una suite de ejemplo (`evals/ejemplo.yaml`, contra
+Claude Haiku 5.5 y sin juez, así que cuesta centavos), agrega `.promptcheck/` al `.gitignore` y
+crea un workflow de GitHub Actions (`.github/workflows/promptcheck.yml`). Nunca sobrescribe un
+archivo que ya existe.
+
+```bash
+npx promptcheck init
+```
+
 ```bash
 export ANTHROPIC_API_KEY=...        # solo se lee del entorno
 promptcheck run                     # corre todas las suites de evals/
@@ -185,6 +194,27 @@ promptcheck baseline save       # guarda evals/.baseline/<suite>.json; versióna
   otro `effort`) y las suites sin baseline se informan, pero no fallan.
 - No usa colores, y en GitHub Actions agrega un resumen en Markdown a `$GITHUB_STEP_SUMMARY`.
 - Un baseline inválido es un error de configuración (código 2) antes de gastar.
+
+#### En GitHub Actions
+
+El workflow que crea `init` corre `promptcheck run evals --ci --max-cost 1` en cada PR que toque
+`evals/` y sube el reporte como artefacto. Necesita el secreto `ANTHROPIC_API_KEY` en el repo y
+un baseline versionado. Los PR que vienen de un fork se saltan, porque no reciben secretos.
+
+También hay una Action compuesta en [`action/action.yml`](action/action.yml):
+
+```yaml
+- uses: actions/checkout@v7
+- uses: dglvz/promptcheck/action@v0.2.0
+  with:
+    anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+    paths: evals # suites o carpetas, separadas por espacios
+    max-cost: "1" # tope en USD
+```
+
+Sus inputs se pasan al comando como variables de entorno, nunca interpolados dentro de `run:`,
+para que un valor con comillas o `;` no se ejecute como comando. El reporte subido tiene los
+prompts y las respuestas: desactívalo con `upload-report: "false"` si los casos son sensibles.
 
 ### Calibrar el juez
 

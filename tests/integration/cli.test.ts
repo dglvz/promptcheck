@@ -6,6 +6,7 @@ import type { CliDeps } from "../../src/cli/program.js";
 import { MemoryCache } from "../../src/cache/store.js";
 import type { ResponseCache } from "../../src/cache/store.js";
 import { FakeProvider, failure, refusal } from "../../src/providers/fake.js";
+import { AnthropicProvider, MISSING_API_KEY } from "../../src/providers/anthropic.js";
 import { ProviderError } from "../../src/providers/provider.js";
 import { parseRunReport } from "../../src/report/json.js";
 
@@ -596,5 +597,23 @@ describe("promptcheck calibrate", () => {
     expect(await c.run("calibrate", "export", "--suite", "otra")).toBe(2);
     expect(c.stderr()).toContain('no hay una suite con juez llamada "otra"');
     expect(await c.run("calibrate", "export", "--suite", SUITE)).toBe(0);
+  });
+});
+
+describe("sin ANTHROPIC_API_KEY", () => {
+  // Proveedor real con un entorno vacío: falla antes de llamar, así que no toca la red.
+  const noKey = () =>
+    cli(echo(), new MemoryCache(), new Map(), {
+      createProvider: () => new AnthropicProvider({ env: {} }),
+    });
+
+  it.each([
+    [["run", "cli/ok/saludo.yaml", "--no-cache"]],
+    [["run", "cli/ok/saludo.yaml", "--dry-run", "--no-cache"]],
+  ])("%j se detiene con 4 y dice cómo definir la key", async (args) => {
+    const c = noKey();
+    expect(await c.run(...args)).toBe(4);
+    expect(`${c.stdout()}\n${c.stderr()}`).toContain(MISSING_API_KEY);
+    expect(`${c.stdout()}\n${c.stderr()}`).not.toContain("[unknown]");
   });
 });

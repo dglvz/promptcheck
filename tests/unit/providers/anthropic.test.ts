@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   AnthropicProvider,
+  MISSING_API_KEY,
   buildCountParams,
   buildParams,
   parseStructured,
@@ -267,7 +268,31 @@ describe("AnthropicProvider", () => {
   });
 
   it("no crea el cliente real hasta la primera llamada", () => {
-    expect(() => new AnthropicProvider()).not.toThrow();
+    expect(() => new AnthropicProvider({ env: {} })).not.toThrow();
+  });
+
+  it.each([
+    ["sin la variable", {}],
+    ["vacía", { ANTHROPIC_API_KEY: "" }],
+    ["solo espacios", { ANTHROPIC_API_KEY: "  " }],
+    // Otras credenciales del entorno no cuentan: la key solo se lee de ANTHROPIC_API_KEY.
+    ["con otra variable", { ANTHROPIC_AUTH_TOKEN: "x" }],
+  ])("sin API key (%s) falla con un error fatal antes de llamar", async (_, env) => {
+    const provider = new AnthropicProvider({ env, maxRetries: 0 });
+    const expected = {
+      name: "ProviderError",
+      kind: "authentication",
+      fatal: true,
+      message: MISSING_API_KEY,
+    };
+    await expect(provider.complete(req())).rejects.toMatchObject(expected);
+    await expect(provider.countTokens(req())).rejects.toMatchObject(expected);
+  });
+
+  it("con un cliente inyectado no exige la variable", async () => {
+    const { client } = fakeClient(() => message());
+    const provider = new AnthropicProvider({ client, env: {} });
+    expect((await provider.complete(req())).text).toBe("respuesta");
   });
 
   it("cuenta tokens con los mismos parámetros, sin max_tokens", async () => {

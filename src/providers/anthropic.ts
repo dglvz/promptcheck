@@ -46,7 +46,13 @@ export interface AnthropicProviderOptions {
   timeoutMs?: number;
   /** Reloj inyectable para medir la latencia en pruebas. */
   now?: () => number;
+  /** Entorno del que se lee `ANTHROPIC_API_KEY`. Por defecto, `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
+
+/** Mensaje cuando falta la key; la CLI lo muestra como error fatal (código 4). */
+export const MISSING_API_KEY =
+  "falta la API key: define la variable de entorno ANTHROPIC_API_KEY (promptcheck solo la lee de ahí)";
 
 export class AnthropicProvider implements Provider {
   readonly name = "anthropic";
@@ -89,25 +95,25 @@ export class AnthropicProvider implements Provider {
   }
 
   /**
-   * Crea el cliente al primer uso, para que construir el proveedor (por ejemplo, en
-   * `--dry-run` o en `--help`) no exija credenciales. El SDK resuelve la API key desde
-   * `ANTHROPIC_API_KEY` (u otras credenciales del entorno); promptcheck nunca la lee ni la
-   * registra por su cuenta.
+   * Crea el cliente al primer uso, para que construir el proveedor (por ejemplo, en `--help` o
+   * en una suite inválida) no exija credenciales.
+   *
+   * La key se lee solo de `ANTHROPIC_API_KEY` y se pasa explícita al SDK; nunca se registra.
+   * Si falta, se lanza un error `authentication` (fatal) antes de llamar: desde el SDK 1.x el
+   * cliente se construye igual sin credenciales y recién falla en cada petición con un error
+   * genérico, así que cada trial fallaba por separado en vez de detener la corrida.
    */
   private getClient(): MessagesClient {
     if (this.client) return this.client;
-    try {
-      this.client = new Anthropic({
-        ...(this.options.maxRetries === undefined ? {} : { maxRetries: this.options.maxRetries }),
-        ...(this.options.timeoutMs === undefined ? {} : { timeout: this.options.timeoutMs }),
-      });
-    } catch (err) {
-      throw new ProviderError(
-        "authentication",
-        "no se encontraron credenciales de Anthropic: define la variable de entorno ANTHROPIC_API_KEY",
-        { cause: err },
-      );
+    const apiKey = (this.options.env ?? process.env).ANTHROPIC_API_KEY?.trim();
+    if (apiKey === undefined || apiKey === "") {
+      throw new ProviderError("authentication", MISSING_API_KEY);
     }
+    this.client = new Anthropic({
+      apiKey,
+      ...(this.options.maxRetries === undefined ? {} : { maxRetries: this.options.maxRetries }),
+      ...(this.options.timeoutMs === undefined ? {} : { timeout: this.options.timeoutMs }),
+    });
     return this.client;
   }
 }

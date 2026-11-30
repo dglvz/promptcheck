@@ -1,10 +1,13 @@
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 import pc from "picocolors";
 import { FileCache } from "../cache/store.js";
 import { AnthropicProvider } from "../providers/anthropic.js";
 import { VERSION } from "../version.js";
-import { runCommand } from "./commands/run.js";
+import { reportCommand } from "./commands/report.js";
+import type { ReportFlags } from "./commands/report.js";
+import { DEFAULT_OUT_DIR, runCommand } from "./commands/run.js";
 import type { RunDeps, RunFlags } from "./commands/run.js";
 import { EXIT } from "./exit-codes.js";
 
@@ -30,6 +33,12 @@ export function defaultDeps(): CliDeps {
     stderr: (text) => process.stderr.write(`${text}\n`),
     color: pc.isColorSupported,
     ...(progress === undefined ? {} : { progress }),
+    writeFile: async (path, content) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, content, "utf8");
+    },
+    readFile: (path) => readFile(path, "utf8"),
+    now: () => new Date(),
   };
 }
 
@@ -107,11 +116,27 @@ export function createProgram(
       positiveNumber("--max-cost"),
     )
     .option("--dry-run", "estima el costo contando tokens, sin generar respuestas")
+    .option(
+      "--out <carpeta>",
+      `dónde escribir run.json y report.html (por defecto ${DEFAULT_OUT_DIR})`,
+    )
     .option("--no-cache", "no usa la caché de respuestas (ni lee ni guarda)")
     .option("--no-color", "salida sin colores")
     .action(async (paths: string[], opts: RunOptions) => {
       const { color, ...flags } = opts;
       setExit(await runCommand(paths, flags, { ...deps, color: deps.color && color }));
+    });
+
+  program
+    .command("report")
+    .description("regenera el reporte HTML desde un run.json, sin llamar a la API")
+    .argument("<run.json>", "reporte JSON de una corrida")
+    .option(
+      "-o, --output <archivo>",
+      "archivo HTML de salida (por defecto, report.html junto al JSON)",
+    )
+    .action(async (input: string, opts: ReportFlags) => {
+      setExit(await reportCommand(input, opts, deps));
     });
 
   return program;

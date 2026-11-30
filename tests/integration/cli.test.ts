@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../../src/cli/program.js";
@@ -6,11 +7,19 @@ import { MemoryCache } from "../../src/cache/store.js";
 import type { ResponseCache } from "../../src/cache/store.js";
 import { FakeProvider, failure, refusal } from "../../src/providers/fake.js";
 import { ProviderError } from "../../src/providers/provider.js";
+import { parseRunReport } from "../../src/report/json.js";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
-/** CLI con salida capturada, un FakeProvider y caché en memoria; nunca toca la red ni el disco. */
-function cli(fake: FakeProvider, cache: ResponseCache = new MemoryCache()) {
+/**
+ * CLI con salida capturada, un FakeProvider, caché en memoria y archivos en memoria: nunca toca
+ * la red ni el disco.
+ */
+function cli(
+  fake: FakeProvider,
+  cache: ResponseCache = new MemoryCache(),
+  files = new Map<string, string>(),
+) {
   const out: string[] = [];
   const err: string[] = [];
   let providerCreated = false;
@@ -20,6 +29,17 @@ function cli(fake: FakeProvider, cache: ResponseCache = new MemoryCache()) {
       return fake;
     },
     createCache: () => cache,
+    writeFile: (path, content) => {
+      files.set(path, content);
+      return Promise.resolve();
+    },
+    readFile: (path) => {
+      const content = files.get(path);
+      return content === undefined
+        ? Promise.reject(new Error(`ENOENT: ${path}`))
+        : Promise.resolve(content);
+    },
+    now: () => new Date("2026-12-01T10:00:00Z"),
     cwd: FIXTURES,
     stdout: (s) => out.push(s),
     stderr: (s) => err.push(s),
@@ -30,6 +50,7 @@ function cli(fake: FakeProvider, cache: ResponseCache = new MemoryCache()) {
     stdout: () => out.join("\n"),
     stderr: () => err.join("\n"),
     providerCreated: () => providerCreated,
+    files,
   };
 }
 
@@ -280,5 +301,89 @@ describe("promptcheck run", () => {
     expect(await c.run("--version")).toBe(0);
     expect(await c.run("run", "--help")).toBe(0);
     expect(c.stdout()).toContain("Usage: promptcheck run");
+  });
+});
+
+describe("reportes JSON y HTML", () => {
+  const OUT = join(FIXTURES, ".promptcheck", "last-run");
+
+  it("run escribe run.json y report.html en .promptcheck/last-run/", async () => {
+    const c = cli(echo());
+    expect(await c.run("run", "cli/ok")).toBe(0);
+    expect([...c.files.keys()].sort()).toEqual([join(OUT, "report.html"), join(OUT, "run.json")]);
+    const report = parseRunReport(c.files.get(join(OUT, "run.json")) ?? "", "run.json");
+    expect(report).toMatchObject({
+      formatVersion: 1,
+      exitCode: 0,
+      startedAt: "2026-12-01T10:00:00.000Z",
+      options: { cache: true },
+    });
+    expect(report.suites.map((s) => s.name)).toEqual(["Saludo", "Despedida"]);
+    expect(report.suites[0]?.results[0]?.completion?.text).toBe("Hola Ana");
+    expect(c.files.get(join(OUT, "report.html"))).toContain("<!doctype html>");
+    expect(c.stdout()).toMatch(/Reporte: \.promptcheck.last-run.report\.html/);
+  });
+
+  it("guarda el código de salida y las opciones aunque la corrida falle", async () => {
+    const fake = new FakeProvider({ default: "Hola Ana" });
+    const c = cli(fake);
+    const code = await c.run("run", "cli/ok/saludo.yaml", "-t", "1", "--no-cache", "-c", "luis");
+    expect(code).toBe(1);
+    const report = parseRunReport(c.files.get(join(OUT, "run.json")) ?? "", "run.json");
+    expect(report.exitCode).toBe(1);
+    expect(report.options).toEqual({ cases: ["luis"], trials: 1, cache: false });
+  });
+
+  it("--out elige otra carpeta", async () => {
+    const c = cli(echo());
+    await c.run("run", "cli/ok/saludo.yaml", "--out", "salida/corrida-1");
+    expect([...c.files.keys()]).toContain(join(FIXTURES, "salida", "corrida-1", "run.json"));
+  });
+
+  it("--dry-run y los errores de configuración no escriben reportes", async () => {
+    const c = cli(echo());
+    await c.run("run", "cli/ok/saludo.yaml", "--dry-run");
+    await c.run("run", "cli/bad/mala.yaml");
+    expect(c.files.size).toBe(0);
+  });
+
+  it("si no se puede escribir el reporte, avisa sin cambiar el código de salida", async () => {
+    const c = cli(echo());
+    c.files.set = () => {
+      throw new Error("EACCES");
+    };
+    expect(await c.run("run", "cli/ok/saludo.yaml")).toBe(0);
+    expect(c.stderr()).toContain("No se pudo escribir el reporte en");
+    expect(c.stderr()).toContain("EACCES");
+  });
+
+  it("promptcheck report regenera el HTML desde un run.json", async () => {
+    const files = new Map<string, string>();
+    await cli(echo(), new MemoryCache(), files).run("run", "cli/ok/saludo.yaml");
+    files.delete(join(OUT, "report.html"));
+
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("report", ".promptcheck/last-run/run.json")).toBe(0);
+    expect(c.providerCreated()).toBe(false);
+    expect(files.get(join(OUT, "report.html"))).toContain("Saludo");
+
+    expect(await c.run("report", ".promptcheck/last-run/run.json", "-o", "otro.html")).toBe(0);
+    expect(files.has(join(FIXTURES, "otro.html"))).toBe(true);
+  });
+
+  it.each([
+    ["que no existe", "nada.json", undefined, "Error: no se pudo leer nada.json"],
+    [
+      "que no es un reporte",
+      "malo.json",
+      '{"formatVersion": 99}',
+      "formatVersion 99 no es compatible",
+    ],
+  ])("report con un archivo %s sale con 2", async (_name, file, content, message) => {
+    const files = new Map<string, string>();
+    if (content !== undefined) files.set(join(FIXTURES, file), content);
+    const c = cli(echo(), new MemoryCache(), files);
+    expect(await c.run("report", file)).toBe(2);
+    expect(c.stderr()).toContain(message);
   });
 });

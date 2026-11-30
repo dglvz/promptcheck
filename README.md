@@ -55,16 +55,17 @@ Con más de un modelo, el reporte agrega la matriz caso × modelo (`3/3 ✔`, `1
 
 ### Flags de `run`
 
-| Flag                | Qué hace                                                                   |
-| ------------------- | -------------------------------------------------------------------------- |
-| `-m, --model <ids>` | Solo estos modelos, por id o `id@effort` (repetible o separados por comas) |
-| `-c, --case <ids>`  | Solo estos casos (repetible o separados por comas)                         |
-| `-t, --trials <n>`  | Repeticiones por caso y modelo (reemplaza la de la suite)                  |
-| `--concurrency <n>` | Llamadas simultáneas a la API (por defecto 4)                              |
-| `--max-cost <usd>`  | Deja de llamar a la API al llegar a ese gasto (código de salida 3)         |
-| `--dry-run`         | Estima el costo contando tokens, sin generar respuestas                    |
-| `--no-cache`        | No usa la caché de respuestas (ni lee ni guarda)                           |
-| `--no-color`        | Salida sin colores                                                         |
+| Flag                | Qué hace                                                                         |
+| ------------------- | -------------------------------------------------------------------------------- |
+| `-m, --model <ids>` | Solo estos modelos, por id o `id@effort` (repetible o separados por comas)       |
+| `-c, --case <ids>`  | Solo estos casos (repetible o separados por comas)                               |
+| `-t, --trials <n>`  | Repeticiones por caso y modelo (reemplaza la de la suite)                        |
+| `--concurrency <n>` | Llamadas simultáneas a la API (por defecto 4)                                    |
+| `--max-cost <usd>`  | Deja de llamar a la API al llegar a ese gasto (código de salida 3)               |
+| `--dry-run`         | Estima el costo contando tokens, sin generar respuestas                          |
+| `--out <carpeta>`   | Dónde escribir `run.json` y `report.html` (por defecto `.promptcheck/last-run/`) |
+| `--no-cache`        | No usa la caché de respuestas (ni lee ni guarda)                                 |
+| `--no-color`        | Salida sin colores                                                               |
 
 ### Aserciones
 
@@ -141,6 +142,22 @@ promptcheck run evals/ --trials 5 --dry-run
   con código 3 sin correr las suites restantes.
 - Necesita el precio de cada modelo (y del juez): si falta alguno, es un error de configuración
   antes de gastar.
+
+### Reportes
+
+Cada `run` escribe dos archivos en `.promptcheck/last-run/` (o en la carpeta de `--out`), también
+si la corrida se detuvo:
+
+- **`run.json`**: todo el detalle por trial (entrada, aserciones, respuesta completa,
+  calificaciones, tokens, costo y si vino de la caché), con metadatos de la corrida y
+  `formatVersion`. Es la fuente del HTML y, más adelante, del baseline y la calibración.
+- **`report.html`**: un único archivo sin recursos externos, para abrir en el navegador. Tiene el
+  resumen por modelo, la matriz caso × modelo, filtros por estado (no aprobados, inestables,
+  errores, de caché…), búsqueda por caso o modelo y, en cada trial, la entrada, la respuesta
+  completa y la razón de cada aserción.
+
+`promptcheck report <run.json>` regenera el HTML desde un JSON sin llamar a la API (por defecto,
+`report.html` junto al JSON; `-o` para otra ruta). `--dry-run` no escribe reportes.
 
 ### Códigos de salida
 

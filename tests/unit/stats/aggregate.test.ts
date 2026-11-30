@@ -17,6 +17,8 @@ export function trial(
     model,
     trial: seq,
     status: "completed",
+    input: { user: "u" },
+    assertions: [],
     completion: {
       text: "x",
       stopReason: "end_turn",

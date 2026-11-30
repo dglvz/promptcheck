@@ -4,11 +4,18 @@ import { ConfigError, formatIssue } from "../../config/errors.js";
 import { loadSuite } from "../../config/load.js";
 import type { Suite } from "../../config/schema.js";
 import { PlanError, planSuite } from "../../planner/plan.js";
-import type { PlanOptions } from "../../planner/plan.js";
+import type { PlanOptions, Trial } from "../../planner/plan.js";
+import { priceFor } from "../../pricing/cost.js";
+import { ProviderError } from "../../providers/provider.js";
 import type { Provider } from "../../providers/provider.js";
-import { renderTerminalReport } from "../../report/terminal.js";
+import { formatRange, renderEstimateReport } from "../../report/estimate.js";
+import { formatUsd, renderTerminalReport } from "../../report/terminal.js";
+import { Budget } from "../../runner/budget.js";
+import { countTrialTokens } from "../../runner/estimate.js";
 import { evaluateSuite } from "../../runner/evaluate.js";
 import { aggregate } from "../../stats/aggregate.js";
+import { summarizeEstimate } from "../../stats/estimate.js";
+import type { SuiteEstimate } from "../../stats/estimate.js";
 import { EXIT } from "../exit-codes.js";
 import type { ExitCode } from "../exit-codes.js";
 import { UsageError, findSuiteFiles } from "../files.js";
@@ -18,6 +25,10 @@ export interface RunFlags {
   case?: string[];
   trials?: number;
   concurrency?: number;
+  /** Tope de gasto en USD para toda la corrida (`--max-cost`). */
+  maxCost?: number;
+  /** Solo estima el costo con `countTokens`; no genera respuestas (`--dry-run`). */
+  dryRun?: boolean;
   /** `false` con `--no-cache`: ni lee ni escribe la caché de respuestas. */
   cache?: boolean;
 }
@@ -39,6 +50,14 @@ interface LoadedSuite {
   file: string;
   display: string;
   suite: Suite;
+  trials: Trial[];
+}
+
+/** Modelos (y juez) sin precio conocido: con ellos no se puede respetar `--max-cost`. */
+export function unpricedModels(suite: Suite, trials: readonly Trial[]): string[] {
+  const models = new Set(trials.map((t) => t.model.id));
+  if (suite.judge !== undefined) models.add(suite.judge.model);
+  return [...models].filter((m) => priceFor(m) === undefined);
 }
 
 /** Carga y valida todas las suites antes de gastar un solo token. */
@@ -46,6 +65,7 @@ async function loadAll(
   paths: readonly string[],
   plan: PlanOptions,
   deps: RunDeps,
+  requirePrices: boolean,
 ): Promise<LoadedSuite[] | ExitCode> {
   let files: string[];
   try {
@@ -64,8 +84,14 @@ async function loadAll(
     const display = relative(deps.cwd, file) || file;
     try {
       const suite = await loadSuite(file);
-      planSuite(suite, plan); // valida filtros y trials sin ejecutar nada
-      loaded.push({ file, display, suite });
+      const trials = planSuite(suite, plan); // valida filtros y trials sin ejecutar nada
+      const unpriced = requirePrices ? unpricedModels(suite, trials) : [];
+      if (unpriced.length > 0) {
+        problems.push(
+          `${display}  --max-cost necesita el precio de cada modelo; sin precio: ${unpriced.join(", ")}`,
+        );
+      }
+      loaded.push({ file, display, suite, trials });
     } catch (err) {
       if (err instanceof ConfigError) {
         problems.push(...err.issues.map((i) => formatIssue({ ...i, file: display })));
@@ -96,11 +122,14 @@ export async function runCommand(
     ...(flags.trials === undefined ? {} : { trials: flags.trials }),
   };
 
-  const loaded = await loadAll(paths, plan, deps);
+  const loaded = await loadAll(paths, plan, deps, flags.maxCost !== undefined);
   if (typeof loaded === "number") return loaded;
 
   const provider = deps.createProvider();
   const cache = flags.cache === false ? undefined : deps.createCache();
+  if (flags.dryRun === true) return dryRun(loaded, flags, deps, provider, cache);
+
+  const budget = flags.maxCost === undefined ? undefined : new Budget(flags.maxCost);
   let passedSuites = 0;
   for (const [i, { file, display, suite }] of loaded.entries()) {
     if (i > 0) deps.stdout("");
@@ -108,6 +137,7 @@ export async function runCommand(
       provider,
       plan,
       ...(cache === undefined ? {} : { cache }),
+      ...(budget === undefined ? {} : { budget }),
       ...(flags.concurrency === undefined ? {} : { concurrency: flags.concurrency }),
       ...(deps.progress === undefined ? {} : { onTrialDone: deps.progress }),
     });
@@ -119,9 +149,61 @@ export async function runCommand(
       if (left > 0) deps.stderr(`No se corrieron ${left} suite(s) restante(s).`);
       return EXIT.API;
     }
+    if (result.budgetStopped) {
+      const left = loaded.length - i - 1;
+      if (left > 0) deps.stderr(`No se corrieron ${left} suite(s) restante(s).`);
+      return EXIT.BUDGET;
+    }
     if (stats.pass) passedSuites++;
   }
 
   if (loaded.length > 1) deps.stdout(`\n${passedSuites}/${loaded.length} suites aprobadas.`);
   return passedSuites === loaded.length ? EXIT.OK : EXIT.FAILED;
+}
+
+const addCost = (a: number | null, b: number | null): number | null =>
+  a === null || b === null ? null : a + b;
+
+/** `--dry-run`: cuenta tokens y muestra el costo estimado de cada suite. Sale con 0. */
+async function dryRun(
+  loaded: readonly LoadedSuite[],
+  flags: RunFlags,
+  deps: RunDeps,
+  provider: Provider,
+  cache: ResponseCache | undefined,
+): Promise<ExitCode> {
+  let min: number | null = 0;
+  let max: number | null = 0;
+  for (const [i, { display, suite, trials }] of loaded.entries()) {
+    if (i > 0) deps.stdout("");
+    let estimate: SuiteEstimate;
+    try {
+      const counted = await countTrialTokens(trials, {
+        provider,
+        ...(cache === undefined ? {} : { cache }),
+        ...(flags.concurrency === undefined ? {} : { concurrency: flags.concurrency }),
+      });
+      estimate = summarizeEstimate(counted);
+    } catch (err) {
+      if (err instanceof ProviderError) {
+        deps.stderr(`Error al contar tokens: [${err.kind}] ${err.message}`);
+        return EXIT.API;
+      }
+      throw err;
+    }
+    deps.stdout(renderEstimateReport(suite.name, display, estimate, { color: deps.color }));
+    min = addCost(min, estimate.minUsd);
+    max = addCost(max, estimate.maxUsd);
+  }
+
+  if (loaded.length > 1) {
+    deps.stdout(`\nTotal de ${loaded.length} suites: ${formatRange(min, max)}`);
+  }
+  if (flags.maxCost !== undefined && max !== null && max > flags.maxCost) {
+    deps.stdout(
+      `⚠ El máximo estimado (${formatUsd(max)}) supera --max-cost (${formatUsd(flags.maxCost)}): ` +
+        `la corrida podría detenerse antes de terminar.`,
+    );
+  }
+  return EXIT.OK;
 }

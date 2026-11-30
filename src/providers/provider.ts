@@ -57,6 +57,8 @@ export interface Provider {
   /** Nombre para reportes y mensajes (por ejemplo, "anthropic" o "fake"). */
   readonly name: string;
   complete(req: CompletionRequest): Promise<CompletionResult>;
+  /** Tokens de entrada de la petición, sin generar respuesta (para `--dry-run`). */
+  countTokens(req: CompletionRequest): Promise<number>;
 }
 
 /**
@@ -74,6 +76,8 @@ export type ProviderErrorKind =
   | "billing"
   | "bad_request"
   | "not_found"
+  /** No es un fallo de la API: promptcheck no hizo la llamada porque se alcanzó `--max-cost`. */
+  | "budget"
   | "unknown";
 
 /** Fallos que no se arreglan reintentando ni corriendo otro trial: hay que corregir algo. */

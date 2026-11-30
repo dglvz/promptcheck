@@ -1,6 +1,7 @@
 import pLimit from "p-limit";
 import { cacheKey } from "../cache/key.js";
 import type { ResponseCache } from "../cache/store.js";
+import type { Budget } from "./budget.js";
 import type { Trial } from "../planner/plan.js";
 import { ProviderError, cachePrefixKey } from "../providers/provider.js";
 import type { CompletionResult, Provider, ProviderErrorKind } from "../providers/provider.js";
@@ -21,7 +22,8 @@ import { mapWithWarmup } from "./warmup.js";
  * - Con caché de respuestas, un trial que ya tiene respuesta guardada no llama al proveedor.
  *   Solo se guardan respuestas completas: un error del proveedor nunca queda en la caché.
  *
- * El tope de gasto (`--max-cost`) se agrega aquí en v0.3.
+ * - Con tope de gasto (`--max-cost`), al alcanzarlo no se lanzan trials nuevos: quedan omitidos.
+ *   Las respuestas de la caché se siguen usando porque no cuestan nada.
  */
 
 export const DEFAULT_CONCURRENCY = 4;
@@ -42,7 +44,11 @@ export type TrialOutcome =
       cached: boolean;
     }
   | { status: "error"; error: TrialError }
-  | { status: "skipped" };
+  | {
+      status: "skipped";
+      /** `aborted`: la corrida se detuvo por un error fatal; `budget`: se alcanzó `--max-cost`. */
+      reason: "aborted" | "budget";
+    };
 
 export type TrialRun = TrialOutcome & { trial: Trial };
 
@@ -51,6 +57,8 @@ export interface RunOptions {
   concurrency?: number;
   /** Caché de respuestas; sin ella (`--no-cache`), todos los trials llaman al proveedor. */
   cache?: ResponseCache;
+  /** Tope de gasto compartido (`--max-cost`). */
+  budget?: Budget;
   /** Se llama al terminar cada trial (completado o con error), en orden de llegada. */
   onTrialDone?: (run: TrialRun, done: number, total: number) => void;
 }
@@ -91,7 +99,7 @@ export async function runTrials(trials: readonly Trial[], options: RunOptions): 
   let aborted: TrialError | undefined;
   let cacheWriteError: string | undefined;
   let done = 0;
-  const { cache } = options;
+  const { cache, budget } = options;
 
   const finish = (run: TrialRun): TrialRun => {
     done++;
@@ -100,16 +108,21 @@ export async function runTrials(trials: readonly Trial[], options: RunOptions): 
   };
 
   const runOne = async (trial: Trial): Promise<TrialRun> => {
-    if (aborted !== undefined) return { trial, status: "skipped" };
+    if (aborted !== undefined) return { trial, status: "skipped", reason: "aborted" };
 
     const key = cache === undefined ? undefined : cacheKey(trial);
     const hit = key === undefined ? undefined : await cache?.get(key);
     if (hit !== undefined)
       return finish({ trial, status: "completed", completion: hit, cached: true });
+    if (budget !== undefined && !budget.allow()) {
+      return { trial, status: "skipped", reason: "budget" };
+    }
 
     let run: TrialRun;
     try {
       const completion = await options.provider.complete(trial.request);
+      // Se cobra por el id del modelo pedido, que es el de la tabla de precios.
+      budget?.charge(trial.model.id, completion);
       run = { trial, status: "completed", completion, cached: false };
       if (key !== undefined) {
         // Ya se pagó la respuesta: un fallo al guardarla no debe perderla ni cortar la corrida.

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   AnthropicProvider,
+  buildCountParams,
   buildParams,
   parseStructured,
   toProviderError,
@@ -41,8 +42,9 @@ function message(overrides: Partial<Anthropic.Message> = {}): Anthropic.Message 
 }
 
 /** Cliente simulado que registra los parámetros y responde o falla según se le indique. */
-function fakeClient(respond: () => Anthropic.Message | Error) {
+function fakeClient(respond: () => Anthropic.Message | Error, countResponse: number | Error = 0) {
   const calls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const counted: Anthropic.MessageCountTokensParams[] = [];
   const client: MessagesClient = {
     messages: {
       create: (params) => {
@@ -50,9 +52,15 @@ function fakeClient(respond: () => Anthropic.Message | Error) {
         const r = respond();
         return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
       },
+      countTokens: (params) => {
+        counted.push(params);
+        return countResponse instanceof Error
+          ? Promise.reject(countResponse)
+          : Promise.resolve({ input_tokens: countResponse });
+      },
     },
   };
-  return { client, calls };
+  return { client, calls, counted };
 }
 
 const apiError = (status: number, type: string, body: Record<string, unknown> = {}) =>
@@ -260,6 +268,25 @@ describe("AnthropicProvider", () => {
 
   it("no crea el cliente real hasta la primera llamada", () => {
     expect(() => new AnthropicProvider()).not.toThrow();
+  });
+
+  it("cuenta tokens con los mismos parámetros, sin max_tokens", async () => {
+    const { client, calls, counted } = fakeClient(() => message(), 1234);
+    const provider = new AnthropicProvider({ client });
+    const request = req({ system: "Eres útil.", cacheSystem: true, effort: "low" });
+    expect(await provider.countTokens(request)).toBe(1234);
+    expect(calls).toHaveLength(0);
+    const { max_tokens: _m, ...expected } = buildParams(request);
+    expect(counted).toEqual([expected]);
+    expect(buildCountParams(request)).not.toHaveProperty("max_tokens");
+  });
+
+  it("traduce los errores de countTokens a ProviderError", async () => {
+    const { client } = fakeClient(() => message(), apiError(404, "not_found_error"));
+    await expect(new AnthropicProvider({ client }).countTokens(req())).rejects.toMatchObject({
+      kind: "not_found",
+      fatal: true,
+    });
   });
 });
 

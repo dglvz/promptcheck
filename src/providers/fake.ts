@@ -88,6 +88,8 @@ export class FakeProvider implements Provider {
   readonly name = "fake";
   /** Todas las peticiones recibidas, en orden de llegada. */
   readonly calls: CompletionRequest[] = [];
+  /** Peticiones recibidas por `countTokens` (no cuentan como llamadas a `complete`). */
+  readonly counted: CompletionRequest[] = [];
   /** Máximo de llamadas simultáneas observado (para probar `--concurrency`). */
   maxInFlight = 0;
 
@@ -138,6 +140,12 @@ export class FakeProvider implements Provider {
     } finally {
       this.inFlight--;
     }
+  }
+
+  /** Cuenta con la misma estimación determinista que el `usage` de las respuestas. */
+  countTokens(req: CompletionRequest): Promise<number> {
+    this.counted.push(req);
+    return Promise.resolve(estimateTokens(req.system ?? "") + estimateTokens(req.user));
   }
 
   private pick(req: CompletionRequest): FakeReply {

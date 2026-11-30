@@ -35,7 +35,7 @@ export const formatCounts = (counts: Readonly<Record<string, number>>): string =
 
 const usd = new Intl.NumberFormat("es-ES", {
   minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
+  maximumFractionDigits: 10,
   useGrouping: "always",
 });
 
@@ -54,7 +54,11 @@ export const formatInt = (n: number): string => int.format(n);
 
 /** Primera explicación útil de por qué un trial no aprobó. */
 export function trialFailureReason(t: TrialResult): string {
-  if (t.status === "skipped") return "omitido (la corrida se detuvo)";
+  if (t.status === "skipped") {
+    return t.skipReason === "budget"
+      ? "omitido (se alcanzó el tope de gasto)"
+      : "omitido (la corrida se detuvo)";
+  }
   if (t.error) return `[${t.error.kind}] ${t.error.message}`;
   const failedGrades = t.grades.filter((g) => !g.pass);
   const reasons = failedGrades.map((g) => (g.error ? `(no evaluable) ${g.reason}` : g.reason));
@@ -269,6 +273,16 @@ export function renderTerminalReport(
   lines.push("");
   if (result.aborted) {
     lines.push(c.red(`✘ Corrida detenida: [${result.aborted.kind}] ${result.aborted.message}`));
+    const skipped = stats.models.reduce((s, m) => s + m.skipped, 0);
+    if (skipped > 0) lines.push(c.dim(`  ${skipped} trial(s) no se ejecutaron.`));
+  } else if (result.budgetStopped) {
+    const { limitUsd, spentUsd } = result.budgetStopped;
+    lines.push(
+      c.red(
+        `✘ Tope de gasto alcanzado: ${formatUsd(spentUsd)} gastados de ${formatUsd(limitUsd)} ` +
+          `(--max-cost). El reporte es parcial.`,
+      ),
+    );
     const skipped = stats.models.reduce((s, m) => s + m.skipped, 0);
     if (skipped > 0) lines.push(c.dim(`  ${skipped} trial(s) no se ejecutaron.`));
   } else if (stats.pass) {

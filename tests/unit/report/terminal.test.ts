@@ -413,3 +413,25 @@ describe("caché de respuestas en el reporte", () => {
     expect(render(result([t("a", "m", 1, true)]))).not.toContain("caché de respuestas");
   });
 });
+
+describe("tope de gasto en el reporte", () => {
+  it("dice que el reporte es parcial y por qué se omitieron trials", () => {
+    const r = result(
+      [
+        t("a", "m", 1, true),
+        t("a", "m", 2, false, { status: "skipped", completion: null, skipReason: "budget" }),
+      ],
+      { budgetStopped: { limitUsd: 0.5, spentUsd: 0.5123 } },
+    );
+    const stats = aggregate(r);
+    expect(stats.pass).toBe(false);
+    const out = renderTerminalReport(r, stats, { color: false });
+    expect(out).toContain(
+      "✘ Tope de gasto alcanzado: US$0,512 gastados de US$0,50 (--max-cost). El reporte es parcial.",
+    );
+    expect(out).toContain("1 trial(s) no se ejecutaron.");
+    expect(
+      trialFailureReason(t("a", "m", 2, false, { status: "skipped", skipReason: "budget" })),
+    ).toBe("omitido (se alcanzó el tope de gasto)");
+  });
+});

@@ -5,6 +5,7 @@ import type { CliDeps } from "../../src/cli/program.js";
 import { MemoryCache } from "../../src/cache/store.js";
 import type { ResponseCache } from "../../src/cache/store.js";
 import { FakeProvider, failure, refusal } from "../../src/providers/fake.js";
+import { ProviderError } from "../../src/providers/provider.js";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
@@ -110,6 +111,89 @@ describe("promptcheck run", () => {
     expect(await noCache.run("run", "cli/ok/saludo.yaml", "--no-cache")).toBe(0);
     expect(fresh.calls).toHaveLength(4);
     expect(noCache.stdout()).not.toContain("caché de respuestas");
+  });
+
+  describe("--max-cost", () => {
+    // Haiku 5.5: 100.000 tokens de entrada = US$0,01 por trial.
+    const pricey = () =>
+      new FakeProvider().when({}, (req) => ({
+        text: `Hola ${req.user.split(" ").at(-1) ?? ""}`,
+        usage: { input: 100_000, output: 0 },
+      }));
+
+    it("al llegar al tope deja de llamar a la API, sale con 3 y no corre más suites", async () => {
+      const fake = pricey();
+      const c = cli(fake);
+      expect(await c.run("run", "cli/ok", "--max-cost", "0.015", "--concurrency", "1")).toBe(3);
+      expect(fake.calls).toHaveLength(2);
+      expect(c.stdout()).toContain("✘ Tope de gasto alcanzado: US$0,02 gastados de US$0,015");
+      expect(c.stdout()).toContain("2 trial(s) no se ejecutaron.");
+      expect(c.stderr()).toContain("No se corrieron 1 suite(s) restante(s).");
+    });
+
+    it("con un tope holgado la corrida termina normalmente", async () => {
+      expect(await cli(pricey()).run("run", "cli/ok/saludo.yaml", "--max-cost", "5")).toBe(0);
+    });
+
+    it("sin precio para algún modelo no se puede respetar el tope: código 2 antes de gastar", async () => {
+      const c = cli(echo());
+      expect(await c.run("run", "cli/costo/costo.yaml", "--max-cost", "1")).toBe(2);
+      expect(c.providerCreated()).toBe(false);
+      expect(c.stderr()).toContain(
+        "--max-cost necesita el precio de cada modelo; sin precio: claude-futuro-9",
+      );
+    });
+
+    it.each(["0", "-1", "abc", ""])("rechaza --max-cost %j", async (value) => {
+      const c = cli(echo());
+      expect(await c.run("run", "cli/ok", "--max-cost", value)).toBe(2);
+      expect(c.stderr()).toContain("--max-cost debe ser un número mayor que 0");
+    });
+  });
+
+  describe("--dry-run", () => {
+    it("cuenta tokens sin generar respuestas y muestra el costo estimado", async () => {
+      const fake = echo();
+      const c = cli(fake);
+      expect(await c.run("run", "cli/ok/saludo.yaml", "--dry-run")).toBe(0);
+      expect(fake.calls).toHaveLength(0);
+      expect(fake.counted).toHaveLength(2);
+      const out = c.stdout();
+      expect(out).toMatch(/^Saludo {2}cli.ok.saludo\.yaml {2}\(estimación, sin llamar al modelo\)/);
+      expect(out).toMatch(/│ claude-haiku-5-5 │ 4 +│ 0 +│ 14 +│ US\$0,0000014 – US\$0,00205 │/);
+      expect(out).toContain("Total: US$0,0000014 – US$0,00205");
+    });
+
+    it("descuenta lo que ya está en la caché de respuestas", async () => {
+      const cache = new MemoryCache();
+      await cli(echo(), cache).run("run", "cli/ok/saludo.yaml");
+      const c = cli(echo(), cache);
+      expect(await c.run("run", "cli/ok/saludo.yaml", "--dry-run")).toBe(0);
+      expect(c.stdout()).toMatch(/│ claude-haiku-5-5 │ 4 +│ 4 +│ 0 +│ US\$0,00 – US\$0,00 │/);
+    });
+
+    it("cuenta las llamadas al juez sin estimarlas", async () => {
+      const c = cli(echo());
+      expect(await c.run("run", "cli/judge/juez.yaml", "--dry-run")).toBe(0);
+      expect(c.stdout()).toContain("+ 2 llamada(s) al juez, no incluidas");
+    });
+
+    it("avisa si el máximo estimado supera --max-cost", async () => {
+      const c = cli(echo());
+      expect(await c.run("run", "cli/ok/saludo.yaml", "--dry-run", "--max-cost", "0.001")).toBe(0);
+      expect(c.stdout()).toContain(
+        "⚠ El máximo estimado (US$0,00205) supera --max-cost (US$0,001): la corrida podría detenerse antes de terminar.",
+      );
+    });
+
+    it("un error al contar tokens sale con 4", async () => {
+      const fake = echo();
+      fake.countTokens = () =>
+        Promise.reject(new ProviderError("authentication", "sin credenciales"));
+      const c = cli(fake);
+      expect(await c.run("run", "cli/ok/saludo.yaml", "--dry-run")).toBe(4);
+      expect(c.stderr()).toContain("Error al contar tokens: [authentication] sin credenciales");
+    });
   });
 
   it("un rechazo hace fallar el trial aunque sus aserciones pasen", async () => {

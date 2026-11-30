@@ -61,5 +61,17 @@ for (const check of checks) {
   }
 }
 
+// countTokens (para --dry-run): gratis, no genera respuesta.
+try {
+  const tokens = await provider.countTokens(checks[1].req);
+  const pass = Number.isInteger(tokens) && tokens > 0;
+  if (!pass) failed++;
+  console.log(`${pass ? "✔" : "✘"} countTokens: ${tokens} tokens de entrada`);
+} catch (err) {
+  failed++;
+  if (!(err instanceof ProviderError)) throw err;
+  console.log(`✘ countTokens: [${err.kind}] ${err.message}`);
+}
+
 console.log(failed === 0 ? "\nHumo OK." : `\n${failed} verificación(es) fallaron.`);
 process.exitCode = failed === 0 ? 0 : 1;

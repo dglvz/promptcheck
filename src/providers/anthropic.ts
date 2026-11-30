@@ -33,6 +33,7 @@ import type {
 export interface MessagesClient {
   messages: {
     create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message>;
+    countTokens(params: Anthropic.MessageCountTokensParams): Promise<Anthropic.MessageTokensCount>;
   };
 }
 
@@ -75,6 +76,16 @@ export class AnthropicProvider implements Provider {
       result.structured = parseStructured(req.outputSchema, result.text);
     }
     return result;
+  }
+
+  async countTokens(req: CompletionRequest): Promise<number> {
+    const client = this.getClient();
+    try {
+      const count = await client.messages.countTokens(buildCountParams(req));
+      return count.input_tokens;
+    } catch (err) {
+      throw toProviderError(err);
+    }
   }
 
   /**
@@ -122,6 +133,16 @@ export function buildParams(req: CompletionRequest): Anthropic.MessageCreatePara
         : { format: { type: "json_schema", schema: formatFor(req.outputSchema).schema } }),
     };
   }
+  return params;
+}
+
+/**
+ * Parámetros para contar tokens: los mismos que `buildParams`, sin `max_tokens` (que este
+ * endpoint no acepta). Incluye `cache_control` y `output_config` porque la API los acepta y
+ * así se cuenta exactamente lo que se enviará. Función pura.
+ */
+export function buildCountParams(req: CompletionRequest): Anthropic.MessageCountTokensParams {
+  const { max_tokens: _max, ...params } = buildParams(req);
   return params;
 }
 

@@ -220,6 +220,7 @@ describe("llm_judge", () => {
         result instanceof Error
           ? Promise.reject(result)
           : Promise.resolve({ ...out("{}"), ...result }),
+      countTokens: () => Promise.resolve(0),
     });
 
     it.each([

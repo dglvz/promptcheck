@@ -61,6 +61,8 @@ Con más de un modelo, el reporte agrega la matriz caso × modelo (`3/3 ✔`, `1
 | `-c, --case <ids>`  | Solo estos casos (repetible o separados por comas)                         |
 | `-t, --trials <n>`  | Repeticiones por caso y modelo (reemplaza la de la suite)                  |
 | `--concurrency <n>` | Llamadas simultáneas a la API (por defecto 4)                              |
+| `--max-cost <usd>`  | Deja de llamar a la API al llegar a ese gasto (código de salida 3)         |
+| `--dry-run`         | Estima el costo contando tokens, sin generar respuestas                    |
 | `--no-cache`        | No usa la caché de respuestas (ni lee ni guarda)                           |
 | `--no-color`        | Salida sin colores                                                         |
 
@@ -117,6 +119,29 @@ ajustar aserciones o rúbricas sin pagar de nuevo.
 - `--no-cache` pide todo de nuevo sin leer ni guardar. Para borrar la caché, elimina la carpeta
   `.promptcheck/cache/`.
 
+### Estimar y limitar el gasto
+
+Antes de una corrida grande, `--dry-run` muestra cuánto costaría sin generar respuestas:
+
+```
+promptcheck run evals/ --trials 5 --dry-run
+```
+
+- Cuenta los tokens de entrada con `messages.countTokens` (gratis; una vez por petición distinta)
+  y toma `max_tokens` como cota de la salida: el costo va de un mínimo sin salida a un máximo con
+  `max_tokens` de salida, sin contar el ahorro del prompt caching.
+- Los trials que ya están en la caché de respuestas figuran aparte y no cuestan nada.
+- Las llamadas al juez se cuentan pero no se estiman, porque su entrada incluye la respuesta.
+
+`--max-cost <usd>` pone un tope al gasto de la corrida (trials y juez, todas las suites):
+
+- Suma el costo real de cada llamada al terminar y, al llegar al tope, no lanza llamadas nuevas.
+  Las que ya estaban en curso terminan, así que el gasto final puede pasarse un poco.
+- Los trials que quedaron sin hacer figuran como omitidos, el reporte es parcial y la CLI sale
+  con código 3 sin correr las suites restantes.
+- Necesita el precio de cada modelo (y del juez): si falta alguno, es un error de configuración
+  antes de gastar.
+
 ### Códigos de salida
 
 | Código | Significado                                                                |
@@ -124,7 +149,7 @@ ajustar aserciones o rúbricas sin pagar de nuevo.
 | `0`    | Todo aprobado                                                              |
 | `1`    | Alguna suite bajo el umbral                                                |
 | `2`    | Error de configuración (YAML inválido, ruta o flag incorrectos)            |
-| `3`    | Tope de gasto alcanzado (`--max-cost`, v0.2)                               |
+| `3`    | Tope de gasto alcanzado (`--max-cost`)                                     |
 | `4`    | Error de API no recuperable (credenciales, facturación, petición inválida) |
 
 Todas las suites se validan **antes** de llamar a la API: un error de configuración nunca gasta tokens.

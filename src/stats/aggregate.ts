@@ -221,6 +221,9 @@ export function aggregate(result: SuiteResult): SuiteStats {
     judge,
     costUsd: sumCosts([...models.map((m) => m.costUsd), judge === null ? 0 : judge.costUsd]),
     pass:
-      result.aborted === undefined && models.length > 0 && models.every((m) => m.meetsThreshold),
+      result.aborted === undefined &&
+      result.budgetStopped === undefined &&
+      models.length > 0 &&
+      models.every((m) => m.meetsThreshold),
   };
 }

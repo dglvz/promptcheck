@@ -4,6 +4,7 @@ import {
   formatCounts,
   formatInt,
   formatPercent,
+  formatUsd,
   matrixCell,
   renderTerminalReport,
   trialFailureReason,
@@ -36,6 +37,7 @@ function t(
     grades: pass ? [{ pass: true, score: 1, reason: "ok" }] : [],
     pass,
     score: pass ? 1 : 0,
+    costUsd: 0.0125,
     ...extra,
   };
 }
@@ -71,6 +73,20 @@ describe("formato", () => {
     [1234567, "1.234.567"],
   ])("entero %i → %s", (n, text) => {
     expect(formatInt(n)).toBe(text);
+  });
+});
+
+describe("formatUsd", () => {
+  it.each([
+    [null, "desconocido"],
+    [0, "US$0,00"],
+    [0.00123456, "US$0,00123"],
+    [0.0125, "US$0,0125"],
+    [0.1, "US$0,10"],
+    [12.5, "US$12,50"],
+    [1234.567, "US$1.234,57"],
+  ])("%s → %s", (n, text) => {
+    expect(formatUsd(n)).toBe(text);
   });
 });
 
@@ -143,12 +159,13 @@ describe("renderTerminalReport", () => {
     expect(render(result([t("a", "claude-opus-5-5", 1, true), t("b", "claude-opus-5-5", 2, true)])))
       .toMatchInlineSnapshot(`
         "Clasificación de tickets  evals/tickets.yaml
-        ┌─────────────────┬────────────┬────────┬────────────┬─────────┬──────────────────┬───────────────────┬──────────────────┐
-        │ Modelo          │ Aprobación │ Trials │ Inestables │ Errores │ Tokens (ent/sal) │ Caché (lect/escr) │ Latencia p50/p95 │
-        ├─────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼──────────────────┤
-        │ claude-opus-5-5 │ 100 % ✔    │ 2/2    │ 0          │ 0       │ 2.400 / 600      │ —                 │ 600 / 700 ms     │
-        └─────────────────┴────────────┴────────┴────────────┴─────────┴──────────────────┴───────────────────┴──────────────────┘
+        ┌─────────────────┬────────────┬────────┬────────────┬─────────┬──────────────────┬───────────────────┬──────────┬──────────────────┐
+        │ Modelo          │ Aprobación │ Trials │ Inestables │ Errores │ Tokens (ent/sal) │ Caché (lect/escr) │ Costo    │ Latencia p50/p95 │
+        ├─────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼──────────┼──────────────────┤
+        │ claude-opus-5-5 │ 100 % ✔    │ 2/2    │ 0          │ 0       │ 2.400 / 600      │ —                 │ US$0,025 │ 600 / 700 ms     │
+        └─────────────────┴────────────┴────────┴────────────┴─────────┴──────────────────┴───────────────────┴──────────┴──────────────────┘
         Umbral de aprobación: 90 %
+        Costo: US$0,025 · precios al 2026-11-30
 
         ✔ Suite aprobada"
       `);
@@ -177,14 +194,15 @@ describe("renderTerminalReport", () => {
     ]);
     expect(render(r)).toMatchInlineSnapshot(`
       "Clasificación de tickets  evals/tickets.yaml
-      ┌──────────────────┬────────────┬────────┬────────────┬─────────┬──────────────────┬───────────────────┬──────────────────┐
-      │ Modelo           │ Aprobación │ Trials │ Inestables │ Errores │ Tokens (ent/sal) │ Caché (lect/escr) │ Latencia p50/p95 │
-      ├──────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼──────────────────┤
-      │ claude-opus-5-5  │ 100 % ✔    │ 4/4    │ 0          │ 0       │ 4.800 / 1.200    │ —                 │ 600 / 700 ms     │
-      ├──────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼──────────────────┤
-      │ claude-haiku-5-5 │ 25 % ✘     │ 1/4    │ 1          │ 1       │ 3.600 / 900      │ —                 │ 600 / 700 ms     │
-      └──────────────────┴────────────┴────────┴────────────┴─────────┴──────────────────┴───────────────────┴──────────────────┘
+      ┌──────────────────┬────────────┬────────┬────────────┬─────────┬──────────────────┬───────────────────┬─────────┬──────────────────┐
+      │ Modelo           │ Aprobación │ Trials │ Inestables │ Errores │ Tokens (ent/sal) │ Caché (lect/escr) │ Costo   │ Latencia p50/p95 │
+      ├──────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼─────────┼──────────────────┤
+      │ claude-opus-5-5  │ 100 % ✔    │ 4/4    │ 0          │ 0       │ 4.800 / 1.200    │ —                 │ US$0,05 │ 600 / 700 ms     │
+      ├──────────────────┼────────────┼────────┼────────────┼─────────┼──────────────────┼───────────────────┼─────────┼──────────────────┤
+      │ claude-haiku-5-5 │ 25 % ✘     │ 1/4    │ 1          │ 1       │ 3.600 / 900      │ —                 │ US$0,05 │ 600 / 700 ms     │
+      └──────────────────┴────────────┴────────┴────────────┴─────────┴──────────────────┴───────────────────┴─────────┴──────────────────┘
       Umbral de aprobación: 90 %
+      Costo: US$0,10 · precios al 2026-11-30
       ⚠ claude-haiku-5-5: 1 error(es) del proveedor (overloaded)
       ⚠ 1 caso(s) inestable(s): aprueban en unos trials y fallan en otros; suele indicar un prompt ambiguo.
 
@@ -256,7 +274,7 @@ describe("caché y juez en el reporte", () => {
 
   it("muestra lecturas y escrituras de caché, o — si no hubo", () => {
     expect(render(result([withCache(1200, 300)]))).toContain("1.200 / 300");
-    expect(render(result([withCache(0, 0)]))).toMatch(/│ — +│ 500 \/ 500 ms/);
+    expect(render(result([withCache(0, 0)]))).toMatch(/│ — +│ US\$0,0125 +│ 500 \/ 500 ms/);
   });
 
   it("avisa cuando cache_system no tuvo efecto", () => {
@@ -287,6 +305,48 @@ describe("caché y juez en el reporte", () => {
       "Juez (claude-opus-5-5): 1 evaluación(es) · tokens 1.000 / 80 · caché 700 / 0",
     );
     expect(render(result([judged(0)]))).toContain("⚠ El prefijo del juez no se cacheó");
+  });
+});
+
+describe("costo en el reporte", () => {
+  const judged = (judgeCost?: number) =>
+    t("a", "claude-haiku-5-5", 1, true, {
+      grades: [
+        {
+          pass: true,
+          score: 1,
+          reason: "juez",
+          ...(judgeCost === undefined ? {} : { costUsd: judgeCost }),
+          judge: {
+            model: "claude-opus-5-5",
+            latencyMs: 1,
+            usage: { input: 1000, output: 80, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      ],
+    });
+
+  it("separa el costo del prompt y el del juez", () => {
+    const out = render(result([judged(0.0051)]));
+    expect(out).toContain("· costo US$0,0051");
+    expect(out).toContain(
+      "Costo: US$0,0176 (prompt US$0,0125 + juez US$0,0051) · precios al 2026-11-30",
+    );
+  });
+
+  it("un modelo sin precio figura como desconocido y se avisa", () => {
+    const out = render(result([t("a", "claude-nuevo", 1, true, { costUsd: null })]));
+    expect(out).toMatch(/│ desconocido +│/);
+    expect(out).toContain("Costo: desconocido");
+    expect(out).toContain(
+      "⚠ Sin precio registrado para claude-nuevo: el costo figura como desconocido.",
+    );
+  });
+
+  it("avisa también si el juez no tiene precio", () => {
+    const out = render(result([judged()]));
+    expect(out).toContain("juez desconocido");
+    expect(out).toContain("⚠ Sin precio registrado para claude-opus-5-5 (juez)");
   });
 });
 

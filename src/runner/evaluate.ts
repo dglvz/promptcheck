@@ -3,6 +3,7 @@ import type { Suite, Thresholds } from "../config/schema.js";
 import { gradeTrial } from "../graders/index.js";
 import type { GradeResult, JudgeContext } from "../graders/index.js";
 import { planSuite } from "../planner/plan.js";
+import { costOf } from "../pricing/cost.js";
 import type { PlanOptions } from "../planner/plan.js";
 import { ProviderError } from "../providers/provider.js";
 import type { CompletionResult, Provider } from "../providers/provider.js";
@@ -26,6 +27,11 @@ export interface TrialResult {
   grades: GradeResult[];
   pass: boolean;
   score: number;
+  /**
+   * Costo del prompt evaluado en USD (sin el juez). `null` si el modelo no tiene precio
+   * conocido; 0 si no hubo respuesta (una llamada fallida no se cobra).
+   */
+  costUsd: number | null;
   /**
    * Si la respuesta no terminó normalmente (`refusal`, `max_tokens`…), el trial no aprueba
    * aunque sus aserciones pasen: un texto cortado o un rechazo no es una respuesta válida.
@@ -84,10 +90,14 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
       grades: [],
       pass: false,
       score: 0,
+      costUsd: 0,
     };
   }
   const { system, user } = run.trial.request;
+  // Se cobra por el modelo pedido: es el id que figura en la tabla de precios.
+  const costUsd = costOf(run.trial.model.id, run.completion.usage);
   const graded = await gradeTrial(run.completion, run.trial.assertions, {
+    ...(costUsd === null ? {} : { costUsd }),
     ...(judge === undefined ? {} : { judge }),
     input: { user, ...(system === undefined ? {} : { system }) },
   });
@@ -98,6 +108,7 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
     grades: graded.grades,
     pass: graded.pass && stopIssue === undefined,
     score: graded.score,
+    costUsd,
     ...(stopIssue === undefined ? {} : { stopIssue }),
   };
 }

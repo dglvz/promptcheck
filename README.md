@@ -86,6 +86,19 @@ cachea siempre sus instrucciones y la rúbrica. Dos detalles que promptcheck res
   5.5) no se cachea, sin error. El reporte muestra la columna _Caché (lect/escr)_ y avisa si
   `cache_system` estaba activo y no se cacheó nada.
 
+### Costo
+
+El costo de cada trial y de cada llamada al juez se calcula con los tokens que devuelve la API
+(entrada, salida, lectura y escritura de caché) y la tabla de `src/pricing/prices.ts`, que tiene
+los precios de la API first-party y la fecha en que se copiaron. El reporte separa el costo del
+prompt del costo del juez.
+
+- Un modelo que no está en la tabla tiene costo **desconocido**, nunca 0: el reporte lo avisa y
+  `cost_below` queda como "no evaluable".
+- Claude Haiku 5.5 cobra más cuando el prompt pasa de 100.000 tokens (contando las lecturas y
+  escrituras de caché); el cálculo elige el tramo en cada petición.
+- No incluye fast mode, Batches ni el recargo de `inference_geo: "us"`.
+
 ### Códigos de salida
 
 | Código | Significado                                                                |

@@ -18,7 +18,10 @@ export interface GradeResult {
    * Nunca aprueba, pero el reporte lo distingue de un fallo real de la respuesta.
    */
   error?: boolean;
-  /** Costo de la evaluación (solo el juez LLM), separado del costo del prompt. */
+  /**
+   * Solo el juez LLM: costo de la evaluación en USD, separado del costo del prompt. Falta si
+   * el modelo del juez no tiene precio conocido.
+   */
   costUsd?: number;
   /** Solo el juez LLM: quién evaluó y cuánto consumió (para el "costo de evaluación"). */
   judge?: { model: string; usage: Usage; latencyMs: number };

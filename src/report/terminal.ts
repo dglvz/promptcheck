@@ -1,5 +1,7 @@
 import Table from "cli-table3";
 import pc from "picocolors";
+import { sumCosts } from "../pricing/cost.js";
+import { PRICES_UPDATED } from "../pricing/prices.js";
 import type { SuiteResult, TrialResult } from "../runner/evaluate.js";
 import type { CaseStats, ModelStats, SuiteStats, TokenTotals } from "../stats/aggregate.js";
 
@@ -30,6 +32,22 @@ export const formatCounts = (counts: Readonly<Record<string, number>>): string =
   Object.entries(counts)
     .map(([k, n]) => (n === 1 ? k : `${k} ×${n}`))
     .join(", ");
+
+const usd = new Intl.NumberFormat("es-ES", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+  useGrouping: "always",
+});
+
+/**
+ * `0.00123` → `US$0,00123`; `0.1` → `US$0,10`; `12.5` → `US$12,50`; `null` → `desconocido`
+ * (nunca 0). Bajo un dólar, 3 cifras significativas; desde un dólar, centavos.
+ */
+export function formatUsd(n: number | null): string {
+  if (n === null) return "desconocido";
+  const rounded = n < 1 ? Number(n.toPrecision(3)) : Math.round(n * 100) / 100;
+  return `US$${usd.format(rounded)}`;
+}
 
 export const formatPercent = (rate: number): string => `${nf.format(rate * 100)} %`;
 export const formatInt = (n: number): string => int.format(n);
@@ -88,6 +106,7 @@ function modelRow(m: ModelStats, c: Colors): string[] {
     m.errors === 0 ? "0" : c.red(String(m.errors)),
     `${formatInt(m.tokens.input)} / ${formatInt(m.tokens.output)}`,
     formatCache(m.tokens),
+    m.costUsd === null ? c.yellow(formatUsd(null)) : formatUsd(m.costUsd),
     m.latency === null ? "—" : `${formatInt(m.latency.p50)} / ${formatInt(m.latency.p95)} ms`,
   ];
 }
@@ -112,6 +131,7 @@ export function renderTerminalReport(
       "Errores",
       "Tokens (ent/sal)",
       "Caché (lect/escr)",
+      "Costo",
       "Latencia p50/p95",
     ],
     style: { head: [], border: [] },
@@ -125,7 +145,28 @@ export function renderTerminalReport(
     lines.push(
       c.dim(
         `Juez (${j.models.join(", ")}): ${j.calls} evaluación(es) · tokens ` +
-          `${formatInt(j.tokens.input)} / ${formatInt(j.tokens.output)} · caché ${formatCache(j.tokens)}`,
+          `${formatInt(j.tokens.input)} / ${formatInt(j.tokens.output)} · caché ${formatCache(j.tokens)}` +
+          ` · costo ${formatUsd(j.costUsd)}`,
+      ),
+    );
+  }
+
+  const promptCost = sumCosts(stats.models.map((m) => m.costUsd));
+  const total =
+    stats.judge === null
+      ? formatUsd(stats.costUsd)
+      : `${formatUsd(stats.costUsd)} (prompt ${formatUsd(promptCost)} + ` +
+        `juez ${formatUsd(stats.judge.costUsd)})`;
+  lines.push(c.dim(`Costo: ${total} · precios al ${PRICES_UPDATED}`));
+
+  const unpriced = [
+    ...stats.models.filter((m) => m.costUsd === null).map((m) => m.model),
+    ...(stats.judge?.costUsd === null ? stats.judge.models.map((m) => `${m} (juez)`) : []),
+  ];
+  if (unpriced.length > 0) {
+    lines.push(
+      c.yellow(
+        `⚠ Sin precio registrado para ${unpriced.join(", ")}: el costo figura como desconocido.`,
       ),
     );
   }

@@ -50,6 +50,9 @@ thresholds:
   pass_rate: 0.9
 ```
 
+En [`examples/`](examples/) hay tres suites reales (clasificar tickets, extraer datos de
+facturas y resumir con juez LLM) para ver cómo se combinan las aserciones.
+
 ### Matriz de modelos
 
 Cada caso corre contra cada modelo de `models`, `trials` veces. Un modelo con `effort` se identifica como `id@effort` en los trials y en el reporte, así que se puede comparar el mismo modelo con distintos esfuerzos:

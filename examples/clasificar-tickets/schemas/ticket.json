@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["categoria", "urgente", "resumen"],
+  "properties": {
+    "categoria": { "enum": ["cuenta", "pagos", "bug", "fraude", "otro"] },
+    "urgente": { "type": "boolean" },
+    "resumen": { "type": "string", "minLength": 1, "maxLength": 140 }
+  }
+}

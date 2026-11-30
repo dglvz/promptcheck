@@ -95,7 +95,7 @@ describe("promptcheck init", () => {
 describe("plantillas", () => {
   it("la suite de ejemplo es válida y barata (un modelo Haiku, sin juez)", async () => {
     const suite = await parseSuite(EXAMPLE_SUITE, join(dir, "evals", "ejemplo.yaml"));
-    expect(suite.models).toEqual([{ id: "claude-haiku-5-5" }]);
+    expect(suite.models).toEqual([{ id: "claude-haiku-5-5", effort: "low" }]);
     expect(suite.judge).toBeUndefined();
     expect(suite.defaults.trials).toBe(2);
     expect(suite.cases).toHaveLength(3);

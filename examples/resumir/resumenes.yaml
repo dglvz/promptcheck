@@ -1,0 +1,109 @@
+# Resúmenes calificados por un juez LLM, con reglas deterministas como primera barrera.
+# Es la suite para calibrar el juez: 5 casos × 2 modelos × 3 trials = 30 calificaciones.
+#
+#   promptcheck run examples/resumir
+#   promptcheck calibrate export
+#   promptcheck calibrate compare
+name: Resúmenes de avisos
+description: Resúmenes de una o dos oraciones que conservan los datos clave sin inventar.
+models:
+  - { id: claude-haiku-5-5, effort: low }
+  - { id: claude-sonnet-5-5, effort: low }
+defaults:
+  trials: 3
+  max_tokens: 1024
+judge:
+  model: claude-sonnet-5-5
+  effort: low
+prompt:
+  system: |
+    Resumes avisos para una pantalla de notificaciones. El resumen tiene una o dos oraciones y
+    40 palabras como máximo, en español neutro. Conserva los datos que la persona necesita para
+    actuar (fechas, horarios, montos, lugares y qué tiene que hacer) y no agregues nada que no
+    esté en el aviso. Responde solo con el resumen, sin título ni comillas.
+  user: "Aviso:\n{{aviso}}"
+cases:
+  - id: corte-de-agua
+    vars:
+      aviso: |
+        Estimados vecinos: les informamos que el próximo jueves 10 de diciembre, entre las 9:00 y
+        las 15:00, se suspenderá el suministro de agua en todo el edificio por el recambio de la
+        bomba principal. Recomendamos juntar agua la noche anterior. El ascensor funcionará con
+        normalidad. Ante cualquier consulta, comunicarse con la administración. Muchas gracias.
+    expect:
+      - type: max_length
+        words: 40
+      - type: llm_judge
+        rubric: |
+          El resumen debe decir que se corta el agua, el jueves 10 de diciembre entre las 9:00 y
+          las 15:00, y recomendar juntar agua antes. No debe afirmar nada que el aviso no diga
+          (por ejemplo, que el ascensor no funciona).
+  - id: cambio-de-horario
+    vars:
+      aviso: |
+        A partir del lunes 4 de enero, la sucursal Centro atenderá de lunes a viernes de 8:00 a
+        14:00. Los sábados permanecerá cerrada. Los trámites de renovación de tarjetas podrán
+        hacerse también desde la app, sin turno previo. El horario de las demás sucursales no
+        cambia.
+    expect:
+      - type: max_length
+        words: 40
+      - type: llm_judge
+        rubric: |
+          El resumen debe indicar el nuevo horario de la sucursal Centro (lunes a viernes de 8:00
+          a 14:00), que desde el 4 de enero los sábados está cerrada, y que las renovaciones se
+          pueden hacer en la app. No debe decir que cambian las demás sucursales.
+  - id: aumento-de-cuota
+    vars:
+      aviso: |
+        Te informamos que, desde la cuota de febrero, el valor mensual de tu plan Familiar pasa de
+        $24.000 a $27.600, un aumento del 15 %. Si preferís cambiar a un plan más económico, podés
+        hacerlo sin costo hasta el 31 de enero desde la sección Mi plan. Si no hacés nada, el
+        cambio se aplica automáticamente.
+    expect:
+      - type: max_length
+        words: 40
+      - type: contains
+        value: "27.600"
+      - type: llm_judge
+        rubric: |
+          El resumen debe decir que el plan Familiar sube de $24.000 a $27.600 desde febrero y que
+          se puede cambiar de plan sin costo hasta el 31 de enero. No debe inventar
+          penalidades, plazos ni planes que el aviso no menciona.
+  - id: aviso-sin-accion
+    description: Un aviso puramente informativo no debe convertirse en una instrucción.
+    vars:
+      aviso: |
+        Durante la madrugada del domingo realizamos tareas de mantenimiento programado en nuestros
+        servidores. El servicio funcionó con normalidad todo el tiempo y no fue necesario que los
+        usuarios hicieran nada. Gracias por elegirnos.
+    expect:
+      - type: max_length
+        words: 40
+      - type: llm_judge
+        rubric: |
+          El resumen debe transmitir que hubo mantenimiento el domingo de madrugada y que el
+          servicio no se interrumpió. No debe pedirle a la persona que haga algo ni sugerir que
+          hubo un problema.
+  - id: aviso-largo
+    description: Muchos detalles; hay que elegir los que sirven para actuar.
+    vars:
+      aviso: |
+        Recordatorio de vacunación antigripal 2026. La campaña está dirigida a mayores de 65 años,
+        personas con enfermedades crónicas, embarazadas y personal de salud. Las dosis se aplican
+        en el vacunatorio del segundo piso del Centro de Salud Norte, de lunes a viernes de 8:00 a
+        12:00, hasta el 30 de junio. Hay que llevar documento de identidad y, en el caso de
+        enfermedades crónicas, una orden médica. No se necesita turno. La vacuna es gratuita. El
+        estacionamiento del centro estará en obras durante mayo, por lo que se recomienda llegar
+        en transporte público. Para más información, consultar la web del ministerio.
+    expect:
+      - type: max_length
+        words: 40
+      - type: llm_judge
+        rubric: |
+          El resumen debe mencionar a quiénes está dirigida la vacuna (al menos de forma general:
+          grupos de riesgo o mayores de 65), dónde y en qué horario se aplica, hasta cuándo, y
+          que es gratuita o sin turno. Omitir el estacionamiento o la web está bien. No debe
+          afirmar requisitos que el aviso no pide.
+thresholds:
+  pass_rate: 0.8

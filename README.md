@@ -186,15 +186,41 @@ promptcheck baseline save       # guarda evals/.baseline/<suite>.json; versióna
 - No usa colores, y en GitHub Actions agrega un resumen en Markdown a `$GITHUB_STEP_SUMMARY`.
 - Un baseline inválido es un error de configuración (código 2) antes de gastar.
 
+### Calibrar el juez
+
+Un juez LLM también se equivoca. Antes de confiar en una suite con `llm_judge`, conviene medir
+cuánto coincide con tu propio criterio:
+
+```
+promptcheck run evals/tickets.yaml --trials 5   # una corrida con suficientes respuestas
+promptcheck calibrate export                    # escribe calibration.yaml
+# completa human: pass|fail en cada ítem
+promptcheck calibrate compare                   # compara tus etiquetas con el juez
+```
+
+- `export` toma las calificaciones del juez de la última corrida (o del `run.json` que le
+  indiques) y elige 25 (`-n` para otro número): mitad aprobadas y mitad reprobadas por el juez
+  cuando se puede, repartidas entre casos y modelos. Si la corrida tiene varias suites con juez,
+  elige una con `--suite`.
+- Cada ítem tiene la rúbrica, la entrada, la respuesta y un `human:` vacío. Los veredictos del
+  juez van al final del archivo, aparte, para etiquetar sin verlos.
+- No reemplaza un `calibration.yaml` existente sin `--force`, para no perder etiquetas.
+- `compare` muestra la concordancia, los falsos positivos (el juez aprobó lo que tú reprobaste),
+  los falsos negativos, la kappa de Cohen (concordancia descontando el azar) y cada desacuerdo
+  con la razón del juez. Los ítems sin etiqueta no se cuentan.
+- Si la concordancia es menor que 85 %, recomienda revisar la rúbrica y sale con código 1.
+
+El archivo tiene las respuestas completas: no lo versiones si incluyen datos sensibles.
+
 ### Códigos de salida
 
-| Código | Significado                                                                |
-| ------ | -------------------------------------------------------------------------- |
-| `0`    | Todo aprobado                                                              |
-| `1`    | Alguna suite bajo el umbral o, con `--ci`, con regresión                   |
-| `2`    | Error de configuración (YAML inválido, ruta o flag incorrectos)            |
-| `3`    | Tope de gasto alcanzado (`--max-cost`)                                     |
-| `4`    | Error de API no recuperable (credenciales, facturación, petición inválida) |
+| Código | Significado                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| `0`    | Todo aprobado                                                                                                 |
+| `1`    | Alguna suite bajo el umbral o, con `--ci`, con regresión; en `calibrate compare`, concordancia menor que 85 % |
+| `2`    | Error de configuración (YAML inválido, ruta o flag incorrectos)                                               |
+| `3`    | Tope de gasto alcanzado (`--max-cost`)                                                                        |
+| `4`    | Error de API no recuperable (credenciales, facturación, petición inválida)                                    |
 
 Todas las suites se validan **antes** de llamar a la API: un error de configuración nunca gasta tokens.
 

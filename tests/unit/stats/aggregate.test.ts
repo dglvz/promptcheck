@@ -28,6 +28,7 @@ export function trial(
     pass,
     score: pass ? 1 : 0,
     costUsd: 0.001,
+    cached: false,
     ...overrides,
   };
 }
@@ -324,5 +325,25 @@ describe("rechazos, cortes y errores por tipo", () => {
   it("sin incidentes, todo vacío", () => {
     const m = aggregate(suite([trial("a", "m", true)])).models[0];
     expect(m).toMatchObject({ refusals: {}, truncated: 0, errorKinds: {} });
+  });
+});
+
+describe("caché de respuestas", () => {
+  it("las respuestas de la caché no cuentan en tokens ni costo, pero sí en la aprobación", () => {
+    const stats = aggregate(
+      suite([trial("a", "m", true), trial("b", "m", false, { cached: true })]),
+    );
+    const m = stats.models[0];
+    expect(m?.executed).toBe(2);
+    expect(m?.passed).toBe(1);
+    expect(m?.cachedTrials).toBe(1);
+    expect(m?.tokens).toEqual({ input: 10, output: 5, cacheRead: 2, cacheWrite: 1 });
+    expect(m?.costUsd).toBe(0.001);
+    expect(m?.latency).not.toBeNull();
+  });
+
+  it("si todo vino de la caché, no avisa de prompt caching sin efecto", () => {
+    const allCached = [trial("a", "m", true, { cached: true })];
+    expect(aggregate(suite(allCached, 0.9, undefined, true)).models[0]?.cacheUnused).toBe(false);
   });
 });

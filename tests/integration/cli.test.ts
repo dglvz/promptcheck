@@ -2,12 +2,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../../src/cli/program.js";
 import type { CliDeps } from "../../src/cli/program.js";
+import { MemoryCache } from "../../src/cache/store.js";
+import type { ResponseCache } from "../../src/cache/store.js";
 import { FakeProvider, failure, refusal } from "../../src/providers/fake.js";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
-/** CLI con salida capturada y un FakeProvider; nunca toca la red. */
-function cli(fake: FakeProvider) {
+/** CLI con salida capturada, un FakeProvider y caché en memoria; nunca toca la red ni el disco. */
+function cli(fake: FakeProvider, cache: ResponseCache = new MemoryCache()) {
   const out: string[] = [];
   const err: string[] = [];
   let providerCreated = false;
@@ -16,6 +18,7 @@ function cli(fake: FakeProvider) {
       providerCreated = true;
       return fake;
     },
+    createCache: () => cache,
     cwd: FIXTURES,
     stdout: (s) => out.push(s),
     stderr: (s) => err.push(s),
@@ -86,6 +89,27 @@ describe("promptcheck run", () => {
     expect(out).toMatch(/│ claude-futuro-9 +│ 0 % ✘ .*│ desconocido +│/);
     expect(out).toContain("(no evaluable) costo desconocido");
     expect(out).toContain("⚠ Sin precio registrado para claude-futuro-9");
+  });
+
+  it("la segunda corrida usa la caché de respuestas; --no-cache la salta", async () => {
+    const cache = new MemoryCache();
+    const first = echo();
+    expect(await cli(first, cache).run("run", "cli/ok/saludo.yaml")).toBe(0);
+    expect(first.calls).toHaveLength(4);
+    expect(cache.entries.size).toBe(4);
+
+    const second = echo();
+    const again = cli(second, cache);
+    expect(await again.run("run", "cli/ok/saludo.yaml")).toBe(0);
+    expect(second.calls).toHaveLength(0);
+    expect(again.stdout()).toContain("4 trial(s) con respuesta de la caché de respuestas");
+    expect(again.stdout()).toContain("Costo: US$0,00 ");
+
+    const fresh = echo();
+    const noCache = cli(fresh, cache);
+    expect(await noCache.run("run", "cli/ok/saludo.yaml", "--no-cache")).toBe(0);
+    expect(fresh.calls).toHaveLength(4);
+    expect(noCache.stdout()).not.toContain("caché de respuestas");
   });
 
   it("un rechazo hace fallar el trial aunque sus aserciones pasen", async () => {

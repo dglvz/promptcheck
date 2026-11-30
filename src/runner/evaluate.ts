@@ -1,4 +1,5 @@
 import pLimit from "p-limit";
+import type { ResponseCache } from "../cache/store.js";
 import type { Suite, Thresholds } from "../config/schema.js";
 import { gradeTrial } from "../graders/index.js";
 import type { GradeResult, JudgeContext } from "../graders/index.js";
@@ -28,10 +29,13 @@ export interface TrialResult {
   pass: boolean;
   score: number;
   /**
-   * Costo del prompt evaluado en USD (sin el juez). `null` si el modelo no tiene precio
-   * conocido; 0 si no hubo respuesta (una llamada fallida no se cobra).
+   * Costo de la respuesta en USD (sin el juez). `null` si el modelo no tiene precio conocido;
+   * 0 si no hubo respuesta (una llamada fallida no se cobra). Si vino de la caché es lo que
+   * costó cuando se pidió: sirve para `cost_below`, pero no es gasto de esta corrida.
    */
   costUsd: number | null;
+  /** La respuesta vino de la caché de respuestas (no se llamó a la API en esta corrida). */
+  cached: boolean;
   /**
    * Si la respuesta no terminó normalmente (`refusal`, `max_tokens`…), el trial no aprueba
    * aunque sus aserciones pasen: un texto cortado o un rechazo no es una respuesta válida.
@@ -50,6 +54,8 @@ export interface SuiteResult {
   results: TrialResult[];
   /** Presente si la corrida se cortó por un error fatal del proveedor (de los trials o del juez). */
   aborted?: TrialError;
+  /** Primer fallo al guardar una respuesta en la caché (la corrida siguió). */
+  cacheWriteError?: string;
 }
 
 export interface EvaluateOptions {
@@ -58,6 +64,8 @@ export interface EvaluateOptions {
   judgeProvider?: Provider;
   plan?: PlanOptions;
   concurrency?: number;
+  /** Caché de respuestas de los trials (el juez no se cachea). */
+  cache?: ResponseCache;
   onTrialDone?: (done: number, total: number) => void;
 }
 
@@ -91,6 +99,7 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
       pass: false,
       score: 0,
       costUsd: 0,
+      cached: false,
     };
   }
   const { system, user } = run.trial.request;
@@ -109,6 +118,7 @@ async function toResult(run: TrialRun, judge: JudgeContext | undefined): Promise
     pass: graded.pass && stopIssue === undefined,
     score: graded.score,
     costUsd,
+    cached: run.cached,
     ...(stopIssue === undefined ? {} : { stopIssue }),
   };
 }
@@ -119,8 +129,9 @@ export async function evaluateSuite(
   options: EvaluateOptions,
 ): Promise<SuiteResult> {
   const plan = planSuite(suite, options.plan);
-  const { runs, aborted } = await runTrials(plan, {
+  const { runs, aborted, cacheWriteError } = await runTrials(plan, {
     provider: options.provider,
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     ...(options.onTrialDone === undefined
       ? {}
@@ -164,6 +175,7 @@ export async function evaluateSuite(
     maxTokens: suite.defaults.max_tokens,
     results,
     ...(stopped === undefined ? {} : { aborted: stopped }),
+    ...(cacheWriteError === undefined ? {} : { cacheWriteError }),
   };
 }
 

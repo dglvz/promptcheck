@@ -1,10 +1,15 @@
+import { join } from "node:path";
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 import pc from "picocolors";
+import { FileCache } from "../cache/store.js";
 import { AnthropicProvider } from "../providers/anthropic.js";
 import { VERSION } from "../version.js";
 import { runCommand } from "./commands/run.js";
 import type { RunDeps, RunFlags } from "./commands/run.js";
 import { EXIT } from "./exit-codes.js";
+
+/** Caché de respuestas, relativa al directorio actual (ignorada en git). */
+export const CACHE_DIR = ".promptcheck/cache";
 
 /** Dependencias de la CLI; en las pruebas se reemplazan (proveedor falso, salida capturada). */
 export type CliDeps = RunDeps;
@@ -16,9 +21,11 @@ export function defaultDeps(): CliDeps {
         if (done === total) process.stderr.write("\r\x1b[K");
       }
     : undefined;
+  const cwd = process.cwd();
   return {
     createProvider: () => new AnthropicProvider(),
-    cwd: process.cwd(),
+    createCache: () => new FileCache(join(cwd, CACHE_DIR)),
+    cwd,
     stdout: (text) => process.stdout.write(`${text}\n`),
     stderr: (text) => process.stderr.write(`${text}\n`),
     color: pc.isColorSupported,
@@ -84,6 +91,7 @@ export function createProgram(
       "llamadas simultáneas (por defecto 4)",
       positiveInt("--concurrency"),
     )
+    .option("--no-cache", "no usa la caché de respuestas (ni lee ni guarda)")
     .option("--no-color", "salida sin colores")
     .action(async (paths: string[], opts: RunOptions) => {
       const { color, ...flags } = opts;

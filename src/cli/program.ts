@@ -13,6 +13,7 @@ import {
   calibrateExportCommand,
 } from "./commands/calibrate.js";
 import type { CalibrateExportFlags } from "./commands/calibrate.js";
+import { initCommand } from "./commands/init.js";
 import { reportCommand } from "./commands/report.js";
 import type { ReportFlags } from "./commands/report.js";
 import { runCommand } from "./commands/run.js";
@@ -102,6 +103,16 @@ export function createProgram(
       },
     })
     .exitOverride();
+
+  program
+    .command("init")
+    .description(
+      "crea evals/ con una suite de ejemplo, ignora .promptcheck/ en git y agrega un workflow de GitHub Actions",
+    )
+    .argument("[carpeta]", "carpeta del proyecto (por defecto, la actual)")
+    .action(async (dir: string | undefined) => {
+      setExit(await initCommand(dir, deps));
+    });
 
   program
     .command("run")

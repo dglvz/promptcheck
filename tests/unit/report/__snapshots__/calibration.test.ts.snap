@@ -1,0 +1,74 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderCalibrationReport > muestra la tabla, la concordancia, kappa y los desacuerdos 1`] = `
+"Calibración del juez: Saludos
+Etiquetas: 2
+┌────────────┬──────────────────────┬──────────────────────┐
+│            │ Persona: pass        │ Persona: fail        │
+├────────────┼──────────────────────┼──────────────────────┤
+│ Juez: pass │ 0                    │ 1 (falsos positivos) │
+├────────────┼──────────────────────┼──────────────────────┤
+│ Juez: fail │ 0 (falsos negativos) │ 1                    │
+└────────────┴──────────────────────┴──────────────────────┘
+Concordancia: 50 % ✘
+Kappa de Cohen: 0,00
+
+Desacuerdos:
+  ✘ ana/claude-haiku-5-5/1#1: persona fail, juez pass (0,90)
+      juez: Saluda por el nombre.
+      nota: no debía usar comillas
+
+✘ Concordancia menor que 85 %: revisa la rúbrica antes de confiar en esta suite. El juez aprueba de más: haz la rúbrica más exigente o más concreta.
+⚠ Con 2 etiquetas la medida es poco precisa; se recomiendan entre 20 y 30."
+`;
+
+exports[`serializeCalibration / parseCalibration > escribe el archivo con instrucciones y human vacío, y lo vuelve a leer igual 1`] = `
+"# Calibración del juez de promptcheck.
+
+# Para cada ítem, lee la rúbrica, la entrada y la respuesta, y completa \`human:\` con
+# pass o fail según tu propio criterio. Puedes agregar \`note:\` para explicar un caso.
+# Los ítems que dejes vacíos no se cuentan.
+
+# No mires la sección \`judge\` del final hasta terminar: es el veredicto del juez y
+# conocerlo sesga la etiqueta. El system prompt está en la suite.
+
+# Cuando termines: promptcheck calibrate compare <este archivo>
+
+formatVersion: 1
+suite: Saludos
+file: evals/saludos.yaml
+source: .promptcheck/last-run/run.json
+exportedAt: 2026-12-01T10:00:00.000Z
+
+items:
+  - id: ana/claude-haiku-5-5/1#1
+    case: ana
+    model: claude-haiku-5-5
+    rubric: |-
+      Saluda a Ana por su nombre.
+      Sin emojis.
+    input: Saluda a Ana
+    response: |-
+      Hola Ana: "bienvenida"
+        # no es un comentario
+    human: # pass o fail
+  - id: luis/claude-haiku-5-5/1#1
+    case: luis
+    model: claude-haiku-5-5
+    rubric: Saluda a Luis por su nombre.
+    input: Saluda a Luis
+    response: Hola
+    human: # pass o fail
+
+# ── Veredictos del juez: no los mires antes de etiquetar ──
+judge:
+  ana/claude-haiku-5-5/1#1:
+    pass: true
+    score: 0.9
+    reason: Saluda por el nombre.
+  luis/claude-haiku-5-5/1#1:
+    pass: false
+    score: 0.2
+    reason: No dice el nombre.
+"
+`;

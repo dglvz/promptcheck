@@ -492,3 +492,109 @@ describe("baseline y --ci", () => {
     expect(c.stdout()).toContain("el baseline solo tendrá esos modelos y casos");
   });
 });
+
+describe("promptcheck calibrate", () => {
+  const SUITE = "cli/calibrate/juez.yaml";
+  const CALIBRATION = join(FIXTURES, "calibration.yaml");
+  const verdict = (pass: boolean) =>
+    JSON.stringify({
+      reasoning: pass ? "saluda" : "falta el nombre",
+      score: pass ? 0.9 : 0.1,
+      pass,
+    });
+
+  /** Haiku olvida el nombre de Luis en el segundo trial; el juez lo detecta. */
+  const fake = () =>
+    new FakeProvider()
+      .when({ model: "claude-opus-5-5" }, (req) => verdict(/Hola (Ana|Luis)/.test(req.user)))
+      .when({ user: "Luis" }, "Hola Luis", "Hola", "Hola Luis")
+      .when({}, "Hola Ana");
+
+  async function exported(...args: string[]) {
+    const files = new Map<string, string>();
+    expect(await cli(fake(), new MemoryCache(), files).run("run", SUITE)).toBe(1);
+    const c = cli(fake(), new MemoryCache(), files);
+    const code = await c.run("calibrate", "export", ...args);
+    return { c, code, files };
+  }
+
+  const label = (text: string, labels: string[]) =>
+    labels.reduce((t, l) => t.replace("human: # pass o fail", `human: ${l}`), text);
+
+  it("export escribe calibration.yaml con las calificaciones del juez, sin veredictos en los ítems", async () => {
+    const { c, code, files } = await exported();
+    expect(code).toBe(0);
+    expect(c.stdout()).toContain(
+      'Exporté 6 de 6 calificaciones del juez de "Saludos con juez" a calibration.yaml ' +
+        "(5 aprobadas y 1 reprobadas por el juez).",
+    );
+    expect(c.stdout()).toContain("con menos de 20 respuestas");
+    const text = files.get(CALIBRATION) ?? "";
+    expect(text.match(/human: # pass o fail/g)).toHaveLength(6);
+    expect(text).toContain("id: ana/claude-haiku-5-5/1#2");
+    expect(text).toMatch(/source: .promptcheck.last-run.run.json/);
+  });
+
+  it("export respeta --size y no pisa un archivo existente sin --force", async () => {
+    const { files } = await exported("-n", "2");
+    expect(files.get(CALIBRATION)?.match(/^ +human:/gm)).toHaveLength(2);
+
+    const again = cli(fake(), new MemoryCache(), files);
+    expect(await again.run("calibrate", "export")).toBe(2);
+    expect(again.stderr()).toContain("calibration.yaml ya existe y puede tener etiquetas");
+    expect(await again.run("calibrate", "export", "--force")).toBe(0);
+    expect(files.get(CALIBRATION)?.match(/^ +human:/gm)).toHaveLength(6);
+  });
+
+  it("compare sale con 0 si el juez coincide y con 1 si no", async () => {
+    const { files } = await exported();
+    const text = files.get(CALIBRATION) ?? "";
+    // Orden: ana 1-3 (pass), luis 1 (pass), luis 2 (fail), luis 3 (pass).
+    files.set(CALIBRATION, label(text, ["pass", "pass", "pass", "pass", "fail", "pass"]));
+    const ok = cli(fake(), new MemoryCache(), files);
+    expect(await ok.run("calibrate", "compare")).toBe(0);
+    expect(ok.stdout()).toContain("Concordancia: 100 % ✔");
+
+    files.set(CALIBRATION, label(text, ["fail", "fail", "pass", "pass", "fail"]));
+    const bad = cli(fake(), new MemoryCache(), files);
+    expect(await bad.run("calibrate", "compare", "calibration.yaml")).toBe(1);
+    expect(bad.stdout()).toContain("Etiquetas: 5 (1 sin etiquetar, no se cuentan)");
+    expect(bad.stdout()).toContain("Concordancia: 60 % ✘");
+    expect(bad.stdout()).toContain("✘ ana/claude-haiku-5-5/1#2: persona fail, juez pass (0,90)");
+  });
+
+  it.each([
+    [[], "no tiene etiquetas"],
+    [["quizás"], "(items.0.human): debe ser pass o fail"],
+  ])("compare sale con 2 con un archivo sin etiquetas o inválido: %j", async (labels, message) => {
+    const { files } = await exported();
+    files.set(CALIBRATION, label(files.get(CALIBRATION) ?? "", labels));
+    const c = cli(fake(), new MemoryCache(), files);
+    expect(await c.run("calibrate", "compare")).toBe(2);
+    expect(c.stderr()).toContain(message);
+  });
+
+  it("export y compare fallan con código 2 si falta el archivo o no hay juez", async () => {
+    const none = cli(echo());
+    expect(await none.run("calibrate", "export")).toBe(2);
+    expect(none.stderr()).toContain("Corre primero `promptcheck run`");
+    expect(await none.run("calibrate", "compare")).toBe(2);
+    expect(none.stderr()).toContain("Créalo con `promptcheck calibrate export`");
+
+    const files = new Map<string, string>();
+    await cli(echo(), new MemoryCache(), files).run("run", "cli/ok/saludo.yaml");
+    const noJudge = cli(echo(), new MemoryCache(), files);
+    expect(await noJudge.run("calibrate", "export")).toBe(2);
+    expect(noJudge.stderr()).toContain("ninguna suite de .promptcheck");
+  });
+
+  it("export pide --suite si hay varias suites con juez", async () => {
+    const files = new Map<string, string>();
+    const run = cli(fake(), new MemoryCache(), files);
+    await run.run("run", SUITE, "cli/calibrate/juez.yaml");
+    const c = cli(fake(), new MemoryCache(), files);
+    expect(await c.run("calibrate", "export", "--suite", "otra")).toBe(2);
+    expect(c.stderr()).toContain('no hay una suite con juez llamada "otra"');
+    expect(await c.run("calibrate", "export", "--suite", SUITE)).toBe(0);
+  });
+});

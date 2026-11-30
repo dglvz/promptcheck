@@ -5,7 +5,14 @@ import pc from "picocolors";
 import { FileCache } from "../cache/store.js";
 import { AnthropicProvider } from "../providers/anthropic.js";
 import { VERSION } from "../version.js";
+import { DEFAULT_SAMPLE_SIZE } from "../stats/calibration.js";
 import { baselineSaveCommand } from "./commands/baseline.js";
+import {
+  DEFAULT_CALIBRATION_FILE,
+  calibrateCompareCommand,
+  calibrateExportCommand,
+} from "./commands/calibrate.js";
+import type { CalibrateExportFlags } from "./commands/calibrate.js";
 import { reportCommand } from "./commands/report.js";
 import type { ReportFlags } from "./commands/report.js";
 import { runCommand } from "./commands/run.js";
@@ -144,6 +151,43 @@ export function createProgram(
     .argument("[run.json]", `reporte de la corrida (por defecto ${DEFAULT_OUT_DIR}/run.json)`)
     .action(async (input: string | undefined) => {
       setExit(await baselineSaveCommand(input, deps));
+    });
+
+  const calibrate = program
+    .command("calibrate")
+    .description("mide cuánto coincide el juez LLM con etiquetas puestas a mano");
+  calibrate
+    .command("export")
+    .description(
+      "exporta una muestra de calificaciones del juez a un YAML para etiquetarlas (human: pass|fail)",
+    )
+    .argument("[run.json]", `reporte de la corrida (por defecto ${DEFAULT_OUT_DIR}/run.json)`)
+    .option(
+      "-s, --suite <nombre>",
+      "suite a calibrar, por nombre o archivo (si hay varias con juez)",
+    )
+    .option(
+      "-n, --size <n>",
+      `cuántas respuestas exportar (por defecto ${String(DEFAULT_SAMPLE_SIZE)})`,
+      positiveInt("--size"),
+    )
+    .option(
+      "-o, --output <archivo>",
+      `archivo de calibración (por defecto ${DEFAULT_CALIBRATION_FILE})`,
+    )
+    .option("--force", "reemplaza el archivo si ya existe (se pierden sus etiquetas)")
+    .action(async (input: string | undefined, opts: CalibrateExportFlags) => {
+      setExit(await calibrateExportCommand(input, opts, deps));
+    });
+  calibrate
+    .command("compare")
+    .description(
+      "compara las etiquetas con el juez: concordancia, falsos positivos y negativos, kappa",
+    )
+    .argument("[archivo]", `archivo de calibración (por defecto ${DEFAULT_CALIBRATION_FILE})`)
+    .option("--no-color", "salida sin colores")
+    .action(async (input: string | undefined, opts: { color: boolean }) => {
+      setExit(await calibrateCompareCommand(input, { ...deps, color: deps.color && opts.color }));
     });
 
   program

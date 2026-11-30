@@ -4,8 +4,6 @@
 
 Mini framework para evaluar prompts de Claude como si fueran pruebas unitarias: suites en YAML, comparación de modelos, costos y detección de regresiones en CI.
 
-> 🚧 En desarrollo. La v0.1 (MVP) ya corre suites con calificadores deterministas; el juez LLM, los costos y el modo CI llegan en v0.2 y v0.3.
-
 ## Uso
 
 Para empezar en un proyecto, `init` crea una suite de ejemplo (`evals/ejemplo.yaml`, contra
@@ -208,7 +206,7 @@ También hay una Action compuesta en [`action/action.yml`](action/action.yml):
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: dglvz/promptcheck/action@v0.2.0
+- uses: dglvz/promptcheck/action@v0.3.0
   with:
     anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
     paths: evals # suites o carpetas, separadas por espacios
@@ -258,6 +256,14 @@ El archivo tiene las respuestas completas: no lo versiones si incluyen datos sen
 Todas las suites se validan **antes** de llamar a la API: un error de configuración nunca gasta tokens.
 
 > ⚠️ Los reportes contienen los prompts y las respuestas completos: no los versiones si incluyen datos sensibles.
+
+## Documentación
+
+- [Formato de las suites](docs/formato.md): referencia completa del YAML.
+- [Calificadores](docs/calificadores.md): cada aserción y el juez LLM.
+- [promptcheck en CI](docs/ci.md): baseline, `--ci`, workflow y GitHub Action.
+- [Diseño](docs/diseño.md): arquitectura y decisiones (variabilidad, juez, fallbacks, costos).
+- [Suites de ejemplo](examples/README.md).
 
 ## Desarrollo
 

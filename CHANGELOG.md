@@ -4,6 +4,45 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado,
 [SemVer](https://semver.org/lang/es/).
 
+## [0.3.0] - 2026-11-30
+
+Control de gasto, reportes, baseline y modo CI, calibración del juez, `init` y ejemplos.
+
+### Agregado
+
+- `--max-cost <usd>`: suma el costo real de cada trial y de cada llamada al juez y, al llegar al
+  tope, no lanza llamadas nuevas. Los trials restantes quedan omitidos, el reporte es parcial y
+  la CLI sale con código 3. Exige conocer el precio de todos los modelos antes de empezar.
+- `--dry-run`: estima el costo sin generar respuestas, contando los tokens de entrada con
+  `messages.countTokens` (una vez por petición distinta) y tomando `max_tokens` como cota de la
+  salida. Los trials que ya están en la caché no cuestan.
+- Reportes en cada corrida, en `.promptcheck/last-run/` o en `--out`: `run.json` versionado y
+  validado al leerlo, y `report.html` autocontenido con filtros por estado y búsqueda.
+- Comando `promptcheck report <run.json>` para regenerar el HTML sin llamar a la API.
+- Comando `promptcheck baseline save`: guarda las tasas por modelo y por caso en
+  `.baseline/<suite>.json` junto a cada suite, sin prompts ni respuestas.
+- `run --ci`: compara con el baseline, falla (código 1) si la tasa de un modelo cae más de
+  `max_regression` o si un caso que aprobaba en todos sus trials ahora falla en todos, y escribe
+  un resumen en `$GITHUB_STEP_SUMMARY`.
+- Comando `promptcheck calibrate`: `export` saca una muestra balanceada de calificaciones del
+  juez a `calibration.yaml` para etiquetarlas a mano, y `compare` reporta concordancia, falsos
+  positivos y negativos y kappa de Cohen, con código 1 por debajo del 85 %.
+- Comando `promptcheck init`: crea una suite de ejemplo, ignora `.promptcheck/` en git y agrega
+  un workflow de GitHub Actions. Nunca sobrescribe archivos.
+- GitHub Action compuesta de ejemplo en `action/action.yml`.
+- Suites de ejemplo en `examples/`: clasificación de tickets (con prompt caching y tres
+  modelos), extracción de facturas y resúmenes con juez LLM.
+- Documentación en `docs/`: formato de las suites, calificadores, CI y diseño.
+- Workflow de release: al empujar un tag `vX.Y.Z` publica en npm con provenance y crea el
+  GitHub Release.
+
+### Corregido
+
+- Sin `ANTHROPIC_API_KEY`, la corrida se detiene con código 4 y un mensaje claro. Antes, cada
+  trial fallaba con un error genérico y la CLI salía con 1. La key se lee solo de esa variable.
+- La suite que crea `init` fija `effort: low` y deja `max_tokens: 1024`, porque el razonamiento
+  de los modelos 5.5 cuenta para `max_tokens`.
+
 ## [0.2.0] - 2026-11-30
 
 Juez LLM, prompt caching, matriz de modelos, costos y caché de respuestas.
@@ -58,5 +97,6 @@ Primera versión (MVP): corre suites contra la API de Claude con calificadores d
   `--no-color`; reporte en la terminal y códigos de salida 0, 1, 2 y 4.
 - CI con lint, tipos, pruebas con cobertura, build y gitleaks; Dependabot.
 
+[0.3.0]: https://github.com/dglvz/promptcheck/releases/tag/v0.3.0
 [0.2.0]: https://github.com/dglvz/promptcheck/releases/tag/v0.2.0
 [0.1.0]: https://github.com/dglvz/promptcheck/releases/tag/v0.1.0

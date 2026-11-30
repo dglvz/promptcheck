@@ -1,0 +1,12 @@
+name: Costo
+models: [claude-haiku-5-5, claude-futuro-9]
+prompt:
+  user: "Saluda a {{nombre}}"
+cases:
+  - id: ana
+    vars: { nombre: Ana }
+    expect:
+      - type: contains
+        value: Ana
+      - type: cost_below
+        usd: 0.001

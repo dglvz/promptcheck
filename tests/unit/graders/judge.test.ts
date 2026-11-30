@@ -142,6 +142,24 @@ describe("llm_judge", () => {
     });
   });
 
+  it("calcula el costo de evaluación con el precio del modelo del juez", async () => {
+    const usage = { input: 1_000, output: 100, cacheRead: 2_000, cacheWrite: 0 };
+    const judge = new FakeProvider().when({}, { text: verdict(1), usage });
+    const { grade } = setup(judge);
+    // Opus 5.5: entrada $4, salida $20, lectura de caché $0,20 por MTok.
+    expect((await grade()).costUsd).toBeCloseTo((1_000 * 4 + 100 * 20 + 2_000 * 0.2) / 1e6, 10);
+  });
+
+  it("sin precio para el modelo del juez, el costo falta (nunca 0)", async () => {
+    const judge = new FakeProvider().when({}, verdict(1));
+    const { grade } = setup(judge, {
+      judge: { provider: judge, model: "juez-sin-precio" },
+    });
+    const result = await grade();
+    expect(result.judge?.model).toBe("juez-sin-precio");
+    expect(result).not.toHaveProperty("costUsd");
+  });
+
   describe("errores de evaluación (nunca aprueban ni reprueban en silencio)", () => {
     it.each([
       ["JSON inválido", "no es json", /^el juez devolvió un veredicto inválido: JSON inválido/],

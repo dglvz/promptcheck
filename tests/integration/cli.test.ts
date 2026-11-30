@@ -74,6 +74,20 @@ describe("promptcheck run", () => {
     expect(high.stdout()).not.toContain("@low");
   });
 
+  it("calcula el costo con la tabla de precios; sin precio, cost_below no se puede evaluar", async () => {
+    // Haiku 5.5: 2.000 × $0,10 + 1.000 × $0,50 por MTok = US$0,0007.
+    const fake = new FakeProvider({
+      default: { text: "Hola Ana", usage: { input: 2_000, output: 1_000 } },
+    });
+    const c = cli(fake);
+    expect(await c.run("run", "cli/costo/costo.yaml")).toBe(1);
+    const out = c.stdout();
+    expect(out).toMatch(/│ claude-haiku-5-5 +│ 100 % ✔ .*│ US\$0,0007 +│/);
+    expect(out).toMatch(/│ claude-futuro-9 +│ 0 % ✘ .*│ desconocido +│/);
+    expect(out).toContain("(no evaluable) costo desconocido");
+    expect(out).toContain("⚠ Sin precio registrado para claude-futuro-9");
+  });
+
   it("un rechazo hace fallar el trial aunque sus aserciones pasen", async () => {
     const fake = new FakeProvider().when({}, refusal("cyber", "Hola Ana Hola Luis"));
     const c = cli(fake);

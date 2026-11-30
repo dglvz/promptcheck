@@ -27,6 +27,7 @@ export function trial(
     grades: [],
     pass,
     score: pass ? 1 : 0,
+    costUsd: 0.001,
     ...overrides,
   };
 }
@@ -212,6 +213,7 @@ describe("métricas de caché y del juez", () => {
             pass: true,
             score: 0.9,
             reason: "juez",
+            costUsd: 0.002,
             judge: {
               model: "claude-opus-5-5",
               latencyMs: 5,
@@ -225,14 +227,60 @@ describe("métricas de caché y del juez", () => {
       models: ["claude-opus-5-5"],
       calls: 3,
       tokens: { input: 300, output: 60, cacheRead: 1400, cacheWrite: 0 },
+      costUsd: 0.006,
       cacheUnused: false,
     });
     expect(stats.models[0]?.tokens.input).toBe(30);
+    expect(stats.models[0]?.costUsd).toBeCloseTo(0.003, 10);
+    expect(stats.costUsd).toBeCloseTo(0.009, 10);
     expect(aggregate(suite([judged(0)])).judge?.cacheUnused).toBe(true);
   });
 
   it("sin juez, judge es null", () => {
     expect(aggregate(suite([trial("a", "m", true)])).judge).toBeNull();
+  });
+});
+
+describe("costos", () => {
+  it("suma el costo por modelo; uno desconocido hace desconocido al modelo y al total", () => {
+    const stats = aggregate(
+      suite([
+        trial("a", "m", true),
+        trial("b", "m", true),
+        trial("a", "sin-precio", true, { costUsd: null }),
+        trial("b", "sin-precio", true),
+      ]),
+    );
+    expect(stats.models.map((m) => m.costUsd)).toEqual([0.002, null]);
+    expect(stats.costUsd).toBeNull();
+  });
+
+  it("los trials con error no suman costo (no se cobran)", () => {
+    const stats = aggregate(
+      suite([trial("a", "m", true), trial("b", "m", false, { status: "error", costUsd: 0 })]),
+    );
+    expect(stats.models[0]?.costUsd).toBe(0.001);
+  });
+
+  it("si el juez no tiene precio, su costo y el total son desconocidos", () => {
+    const judgedNoPrice = trial("a", "m", true, {
+      grades: [
+        {
+          pass: true,
+          score: 1,
+          reason: "juez",
+          judge: {
+            model: "juez-sin-precio",
+            latencyMs: 1,
+            usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      ],
+    });
+    const stats = aggregate(suite([judgedNoPrice]));
+    expect(stats.judge?.costUsd).toBeNull();
+    expect(stats.models[0]?.costUsd).toBe(0.001);
+    expect(stats.costUsd).toBeNull();
   });
 });
 

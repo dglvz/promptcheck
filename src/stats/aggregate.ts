@@ -1,3 +1,4 @@
+import { sumCosts } from "../pricing/cost.js";
 import type { Usage } from "../providers/provider.js";
 import type { SuiteResult, TrialResult } from "../runner/evaluate.js";
 
@@ -10,7 +11,9 @@ import type { SuiteResult, TrialResult } from "../runner/evaluate.js";
  *   tenga los trials que tenga.
  * - Caso inestable (flaky): aprueba en unos trials y falla en otros.
  * - Un modelo cumple si su tasa es ≥ `thresholds.pass_rate`; la suite aprueba si cumplen todos.
- * - Los tokens del juez se cuentan aparte de los del prompt evaluado ("costo de evaluación").
+ * - Los tokens y el costo del juez se cuentan aparte de los del prompt evaluado ("costo de
+ *   evaluación" frente a "costo del prompt"). Un costo es `null` (desconocido) si algún trial
+ *   o llamada no tiene precio: nunca se suma como 0.
  */
 
 export interface CaseStats {
@@ -43,6 +46,8 @@ export interface ModelStats {
   failingCases: string[];
   latency: { p50: number; p95: number } | null;
   tokens: TokenTotals;
+  /** Costo del prompt evaluado en USD; `null` si el modelo no tiene precio conocido. */
+  costUsd: number | null;
   /**
    * La suite pidió prompt caching pero ningún trial leyó ni escribió caché: casi siempre el
    * system está por debajo del mínimo cacheable del modelo (512 tokens en los modelos 5.5).
@@ -61,6 +66,8 @@ export interface JudgeStats {
   models: string[];
   calls: number;
   tokens: TokenTotals;
+  /** Costo de evaluación en USD; `null` si el modelo del juez no tiene precio conocido. */
+  costUsd: number | null;
   /** Ninguna llamada al juez leyó ni escribió caché (prefijo por debajo del mínimo). */
   cacheUnused: boolean;
 }
@@ -70,6 +77,8 @@ export interface SuiteStats {
   cases: CaseStats[];
   /** `null` si ningún trial se calificó con el juez. */
   judge: JudgeStats | null;
+  /** Costo total en USD (prompt + juez); `null` si alguna parte es desconocida. */
+  costUsd: number | null;
   pass: boolean;
 }
 
@@ -100,13 +109,15 @@ export function countBy<T>(items: readonly T[], key: (t: T) => string): Record<s
 const noCacheActivity = (t: TokenTotals): boolean => t.cacheRead === 0 && t.cacheWrite === 0;
 
 function judgeStats(results: readonly TrialResult[]): JudgeStats | null {
-  const calls = results.flatMap((t) => t.grades.flatMap((g) => (g.judge ? [g.judge] : [])));
+  const graded = results.flatMap((t) => t.grades.filter((g) => g.judge !== undefined));
+  const calls = graded.flatMap((g) => (g.judge ? [g.judge] : []));
   if (calls.length === 0) return null;
   const tokens = sumUsage(calls.map((c) => c.usage));
   return {
     models: [...new Set(calls.map((c) => c.model))],
     calls: calls.length,
     tokens,
+    costUsd: sumCosts(graded.map((g) => g.costUsd ?? null)),
     cacheUnused: noCacheActivity(tokens),
   };
 }
@@ -178,6 +189,7 @@ export function aggregate(result: SuiteResult): SuiteStats {
           ? null
           : { p50: percentile(latencies, 50), p95: percentile(latencies, 95) },
       tokens,
+      costUsd: sumCosts(trials.map((t) => t.costUsd)),
       cacheUnused: result.cacheSystem && completions.length > 0 && noCacheActivity(tokens),
       refusals: countBy(
         completions.filter((c) => c.stopReason === "refusal"),
@@ -191,10 +203,12 @@ export function aggregate(result: SuiteResult): SuiteStats {
     });
   }
 
+  const judge = judgeStats(result.results);
   return {
     models,
     cases,
-    judge: judgeStats(result.results),
+    judge,
+    costUsd: sumCosts([...models.map((m) => m.costUsd), judge === null ? 0 : judge.costUsd]),
     pass:
       result.aborted === undefined && models.length > 0 && models.every((m) => m.meetsThreshold),
   };

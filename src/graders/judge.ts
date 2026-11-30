@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { costOf } from "../pricing/cost.js";
 import { ProviderError } from "../providers/provider.js";
 import type { CompletionResult } from "../providers/provider.js";
 import { gradeError } from "./types.js";
@@ -120,7 +121,13 @@ export const llmJudge: Grader<"llm_judge"> = async (output, a, ctx) => {
     return gradeError(`el juez falló: ${String(err)}`);
   }
 
-  const withJudge = (r: GradeResult): GradeResult => ({ ...r, judge: judgeInfo(verdict) });
+  // Se cobra por el modelo pedido al juez, igual que en los trials.
+  const judgeCost = costOf(ctx.judge.model, verdict.usage);
+  const withJudge = (r: GradeResult): GradeResult => ({
+    ...r,
+    judge: judgeInfo(verdict),
+    ...(judgeCost === null ? {} : { costUsd: judgeCost }),
+  });
 
   if (verdict.stopReason === "refusal") {
     return withJudge(
